@@ -49,9 +49,158 @@
 #include "UI/TarkovInventoryWidgets.h"
 #include "UI/ShooterWeaponWheelWidget.h"
 #include "Weapons/ShooterProjectile.h"
+#include "Engine/GameViewportClient.h"
+#include "Widgets/Layout/SConstraintCanvas.h"
+#include "Widgets/Images/SImage.h"
+#include "Styling/CoreStyle.h"
 
 namespace
 {
+	struct FBedEyeCloseState
+	{
+		bool bClosing = false;
+		bool bFadingOut = false;
+		float Elapsed = 0.0f;
+		float CurtainCoverage = 0.0f;   // 0.0 (open at top) -> 1.0 (full screen black)
+		float CurtainOpacity = 1.0f;    // 1.0 while closing -> fades 1.0->0.0 after teleport
+		TSharedPtr<SWidget> ViewportWidget;
+	};
+
+	TMap<TWeakObjectPtr<AShooterCharacter>, FBedEyeCloseState> GBedEyeCloseStates;
+
+	void CleanupBedEyeCloseCurtain(AShooterCharacter* Character)
+	{
+		if (!Character)
+		{
+			return;
+		}
+		if (FBedEyeCloseState* State = GBedEyeCloseStates.Find(Character))
+		{
+			if (State->ViewportWidget.IsValid() && GEngine && GEngine->GameViewport)
+			{
+				GEngine->GameViewport->RemoveViewportWidgetContent(State->ViewportWidget.ToSharedRef());
+			}
+			State->ViewportWidget.Reset();
+			GBedEyeCloseStates.Remove(Character);
+		}
+	}
+
+	bool IsBedEyeCloseActive(const AShooterCharacter* Character)
+	{
+		if (!Character)
+		{
+			return false;
+		}
+		const FBedEyeCloseState* State = GBedEyeCloseStates.Find(const_cast<AShooterCharacter*>(Character));
+		return State && State->bClosing;
+	}
+
+	void StartBedEyeCloseCurtain(AShooterCharacter* Character)
+	{
+		if (!Character || !GEngine || !GEngine->GameViewport)
+		{
+			return;
+		}
+
+		CleanupBedEyeCloseCurtain(Character);
+
+		FBedEyeCloseState& State = GBedEyeCloseStates.Add(Character);
+		State.bClosing = true;
+		State.bFadingOut = false;
+		State.Elapsed = 0.0f;
+		State.CurtainCoverage = 0.0f;
+		State.CurtainOpacity = 1.0f;
+
+		TWeakObjectPtr<AShooterCharacter> WeakChar(Character);
+
+		TSharedRef<SWidget> CurtainCanvas = SNew(SConstraintCanvas)
+			.Visibility(EVisibility::HitTestInvisible)
+			+ SConstraintCanvas::Slot()
+			.Anchors_Lambda([WeakChar]()
+			{
+				float Cov = 0.0f;
+				if (WeakChar.IsValid())
+				{
+					if (const FBedEyeCloseState* S = GBedEyeCloseStates.Find(WeakChar))
+					{
+						Cov = S->CurtainCoverage;
+					}
+				}
+				return FAnchors(0.0f, 0.0f, 1.0f, Cov);
+			})
+			.Offset(FMargin(0.0f))
+			[
+				SNew(SImage)
+				.Image(FCoreStyle::Get().GetBrush(TEXT("WhiteBrush")))
+				.ColorAndOpacity_Lambda([WeakChar]()
+				{
+					float Opac = 1.0f;
+					if (WeakChar.IsValid())
+					{
+						if (const FBedEyeCloseState* S = GBedEyeCloseStates.Find(WeakChar))
+						{
+							Opac = S->CurtainOpacity;
+						}
+					}
+					return FSlateColor(FLinearColor(0.0f, 0.0f, 0.0f, Opac));
+				})
+			];
+
+		State.ViewportWidget = CurtainCanvas;
+		GEngine->GameViewport->AddViewportWidgetContent(CurtainCanvas, 200);
+	}
+
+	void UpdateBedEyeCloseCurtain(AShooterCharacter* Character, float DeltaTime)
+	{
+		if (!Character)
+		{
+			return;
+		}
+
+		FBedEyeCloseState* State = GBedEyeCloseStates.Find(Character);
+		if (!State)
+		{
+			return;
+		}
+
+		if (State->bClosing)
+		{
+			constexpr float CloseDuration = 3.0f;
+			State->Elapsed += DeltaTime;
+			const float T = FMath::Clamp(State->Elapsed / CloseDuration, 0.0f, 1.0f);
+			State->CurtainCoverage = FMath::SmoothStep(0.0f, 1.0f, T);
+			State->CurtainOpacity = 1.0f;
+
+			if (State->Elapsed >= CloseDuration)
+			{
+				State->bClosing = false;
+				State->bFadingOut = true;
+				State->Elapsed = 0.0f;
+				State->CurtainCoverage = 1.0f;
+
+				// Screen is now fully covered by the black curtain -> play shift effect & teleport!
+				if (UGameInstance* GI = Character->GetGameInstance())
+				{
+					if (UDimensionShiftSubsystem* Sub = GI->GetSubsystem<UDimensionShiftSubsystem>())
+					{
+						Sub->RequestShift(Character);
+					}
+				}
+			}
+		}
+		else if (State->bFadingOut)
+		{
+			constexpr float FadeOutDuration = 0.45f;
+			State->Elapsed += DeltaTime;
+			const float T = FMath::Clamp(State->Elapsed / FadeOutDuration, 0.0f, 1.0f);
+			State->CurtainOpacity = 1.0f - FMath::SmoothStep(0.0f, 1.0f, T);
+
+			if (State->Elapsed >= FadeOutDuration)
+			{
+				CleanupBedEyeCloseCurtain(Character);
+			}
+		}
+	}
 	/**
 	 *  Plays a montage on the given mesh if its skeleton matches the montage's skeleton.
 	 *  Prevents engine warnings when a montage is played on an incompatible rig
@@ -501,6 +650,9 @@ void AShooterCharacter::Tick(float DeltaTime)
 	// Keep the Farm-only watering can attached/visible to match view, world and equipped tool
 	UpdateWateringCanVisibility();
 
+	// Advance the 3-second black curtain closing-eyes bed shift transition if active
+	UpdateBedEyeCloseCurtain(this, DeltaTime);
+
 	if (ShiftGlitchRemaining > 0.0f)
 	{
 		ShiftGlitchRemaining = FMath::Max(0.0f, ShiftGlitchRemaining - DeltaTime);
@@ -538,6 +690,8 @@ void AShooterCharacter::EndPlay(EEndPlayReason::Type EndPlayReason)
 		RevealPendingPlantSprout(*State);
 		GFarmerActionStates.Remove(this);
 	}
+
+	CleanupBedEyeCloseCurtain(this);
 
 	Super::EndPlay(EndPlayReason);
 }
@@ -1237,7 +1391,7 @@ void AShooterCharacter::EnterBedSleep(AFarmBedActor* Bed, bool bIsWakingMorning)
 			}
 			else
 			{
-				Sub->ShowCenterMessage(TEXT("Sleeping... Press [LEFT SHIFT] to enter Zombie World  |  [E] to get up"), 3.0f);
+				Sub->ShowCenterMessage(TEXT("Press [LEFT SHIFT] to close your eyes  |  [E] to get up"), 3.0f);
 			}
 		}
 	}
@@ -1246,6 +1400,12 @@ void AShooterCharacter::EnterBedSleep(AFarmBedActor* Bed, bool bIsWakingMorning)
 void AShooterCharacter::ExitBedSleep(bool bRestorePosition)
 {
 	if (!bIsSleepingInBed)
+	{
+		return;
+	}
+
+	// Do not allow getting out of bed mid-way through the 3-second eye-closing shift curtain
+	if (bRestorePosition && IsBedEyeCloseActive(this))
 	{
 		return;
 	}
@@ -1518,6 +1678,20 @@ void AShooterCharacter::HandleDimensionShift()
 	{
 		if (UDimensionShiftSubsystem* Subsystem = GI->GetSubsystem<UDimensionShiftSubsystem>())
 		{
+			// When lying in bed in Farm and allowed to enter Combat, slowly close eyes with a 3-second black curtain first
+			if (bIsSleepingInBed && CurrentDimension == EGameDimension::Farming)
+			{
+				if (IsBedEyeCloseActive(this))
+				{
+					return;
+				}
+				if (Subsystem->CanShiftToDimension(EGameDimension::Combat))
+				{
+					StartBedEyeCloseCurtain(this);
+					return;
+				}
+			}
+
 			Subsystem->RequestShift(this);
 		}
 	}
