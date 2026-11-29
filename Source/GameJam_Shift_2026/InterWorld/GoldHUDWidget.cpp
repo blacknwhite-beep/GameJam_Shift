@@ -309,6 +309,12 @@ void UGoldHUDWidget::RefreshTaskList()
 	TaskListCardBorder->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 
 	const bool bInCombat = (Sub->GetCurrentDimension() == EGameDimension::Combat);
+	if (UCanvasPanelSlot* TaskSlot = Cast<UCanvasPanelSlot>(TaskListCardBorder->Slot))
+	{
+		// In Combat, sit cleanly below the top-left orange health bar (Y = 92); in Farm, sit at top-left (Y = 22)
+		TaskSlot->SetPosition(bInCombat ? FVector2D(26.0f, 92.0f) : FVector2D(26.0f, 22.0f));
+	}
+
 	if (bInCombat)
 	{
 		TaskListCardBorder->SetBrushColor(FLinearColor(0.11f, 0.035f, 0.04f, 0.86f));

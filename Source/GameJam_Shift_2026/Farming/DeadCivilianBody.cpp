@@ -85,52 +85,54 @@ void ADeadCivilianBody::ApplyLyingPose(int32 PoseIdx)
 		return;
 	}
 
-	const TCHAR* AnimPath = TEXT("/Game/3D_LOW_POLY_FarmerPack/Animations/Farmer/anim_Farmer_death.anim_Farmer_death");
-	float NormalizedTime = 0.95f;
-	FVector MeshRelLoc(0.0f, 0.0f, 4.0f);
+	// Use clean, undistorted idle animations laid into 5 distinct dead lying orientations
+	// (avoids bind-pose stretching on FBX-reimported civilian meshes)
+	const TCHAR* AnimPath = TEXT("/Game/3D_LOW_POLY_FarmerPack/Animations/Farmer/anim_Farmer_idle_basic.anim_Farmer_idle_basic");
+	float NormalizedTime = 0.25f;
+	FVector MeshRelLoc(0.0f, 0.0f, 14.0f);
 	FRotator MeshRelRot(0.0f, 0.0f, 0.0f);
 
 	switch (PoseIdx % 5)
 	{
 	case 0:
-		// Sprawled flat from death animation final frame
-		AnimPath = TEXT("/Game/3D_LOW_POLY_FarmerPack/Animations/Farmer/anim_Farmer_death.anim_Farmer_death");
-		NormalizedTime = FMath::FRandRange(0.88f, 1.0f);
-		MeshRelLoc = FVector(0.0f, 0.0f, 4.0f);
-		MeshRelRot = FRotator(0.0f, 0.0f, 0.0f);
+		// Flat on back looking up
+		AnimPath = TEXT("/Game/3D_LOW_POLY_FarmerPack/Animations/Farmer/anim_Farmer_idle_basic.anim_Farmer_idle_basic");
+		NormalizedTime = 0.15f;
+		MeshRelLoc = FVector(75.0f, 0.0f, 14.0f);
+		MeshRelRot = FRotator(88.0f, 0.0f, 0.0f);
 		break;
 
 	case 1:
 		// Face-down slumped on the dirt
 		AnimPath = TEXT("/Game/3D_LOW_POLY_FarmerPack/Animations/Farmer/anim_Farmer_idle_basic.anim_Farmer_idle_basic");
-		NormalizedTime = 0.25f;
+		NormalizedTime = 0.45f;
 		MeshRelLoc = FVector(-75.0f, 0.0f, 14.0f);
 		MeshRelRot = FRotator(-88.0f, 0.0f, 0.0f);
 		break;
 
 	case 2:
-		// Flat on back looking up at the sky
+		// Flat on back angled slightly
 		AnimPath = TEXT("/Game/3D_LOW_POLY_FarmerPack/Animations/Farmer/anim_Farmer_idle_basic_02.anim_Farmer_idle_basic_02");
-		NormalizedTime = 0.45f;
-		MeshRelLoc = FVector(75.0f, 0.0f, 14.0f);
-		MeshRelRot = FRotator(88.0f, 0.0f, 0.0f);
+		NormalizedTime = 0.50f;
+		MeshRelLoc = FVector(72.0f, 6.0f, 14.0f);
+		MeshRelRot = FRotator(86.0f, 12.0f, 8.0f);
 		break;
 
 	case 3:
-		// Curled on left side (recoil pose frozen)
-		AnimPath = TEXT("/Game/3D_LOW_POLY_FarmerPack/Animations/Farmer/anim_Farmer_hit_reaction.anim_Farmer_hit_reaction");
-		NormalizedTime = 0.55f;
+		// Lying on left side
+		AnimPath = TEXT("/Game/3D_LOW_POLY_FarmerPack/Animations/Farmer/anim_Farmer_idle_basic_02.anim_Farmer_idle_basic_02");
+		NormalizedTime = 0.20f;
 		MeshRelLoc = FVector(0.0f, -72.0f, 16.0f);
-		MeshRelRot = FRotator(8.0f, 0.0f, 88.0f);
+		MeshRelRot = FRotator(6.0f, 0.0f, 88.0f);
 		break;
 
 	case 4:
 	default:
-		// Crumpled on right side (hunched forward)
-		AnimPath = TEXT("/Game/3D_LOW_POLY_FarmerPack/Animations/Farmer/anim_Farmer_grab_low.anim_Farmer_grab_low");
-		NormalizedTime = 0.50f;
+		// Lying on right side
+		AnimPath = TEXT("/Game/3D_LOW_POLY_FarmerPack/Animations/Farmer/anim_Farmer_idle_basic.anim_Farmer_idle_basic");
+		NormalizedTime = 0.70f;
 		MeshRelLoc = FVector(0.0f, 72.0f, 16.0f);
-		MeshRelRot = FRotator(-10.0f, 0.0f, -88.0f);
+		MeshRelRot = FRotator(-6.0f, 0.0f, -88.0f);
 		break;
 	}
 
@@ -153,26 +155,53 @@ void ADeadCivilianBody::ApplyLyingPose(int32 PoseIdx)
 
 void ADeadCivilianBody::ApplyRandomDismemberment()
 {
-	if (!BodyMesh)
+	if (!BodyMesh || !BodyMesh->GetSkeletalMeshAsset())
 	{
 		return;
 	}
 
 	SeveredBones.Reset();
 
-	// ~35% chance missing head
+	// Helper that hides SeverBone AND every descendant bone in its hierarchy so no floating
+	// hands/feet or stretched shoulder/hip spikes ever appear!
+	const FReferenceSkeleton& RefSkel = BodyMesh->GetSkeletalMeshAsset()->GetRefSkeleton();
+	auto HideBoneSubtree = [&](FName RootBoneName)
+	{
+		const int32 RootIdx = RefSkel.FindBoneIndex(RootBoneName);
+		if (RootIdx == INDEX_NONE)
+		{
+			return;
+		}
+		TSet<int32> SubtreeIndices;
+		SubtreeIndices.Add(RootIdx);
+		for (int32 BoneIdx = RootIdx + 1; BoneIdx < RefSkel.GetNum(); ++BoneIdx)
+		{
+			const int32 ParentIdx = RefSkel.GetParentIndex(BoneIdx);
+			if (SubtreeIndices.Contains(ParentIdx))
+			{
+				SubtreeIndices.Add(BoneIdx);
+			}
+		}
+		for (int32 BoneIdx : SubtreeIndices)
+		{
+			const FName BName = RefSkel.GetBoneName(BoneIdx);
+			BodyMesh->HideBoneByName(BName, PBO_Term);
+			SeveredBones.Add(BName);
+		}
+	};
+
+	// ~35% chance cleanly decapitated at the neck
 	if (FMath::FRand() < 0.35f)
 	{
 		if (BodyMesh->GetBoneIndex(FName("head")) != INDEX_NONE)
 		{
-			BodyMesh->HideBoneByName(FName("head"), PBO_Term);
-			SeveredBones.Add(FName("head"));
+			HideBoneSubtree(FName("head"));
 			AttachStumpCap(FName("neck_01"), true);
 		}
 	}
 
-	// ~55% chance missing 1 or 2 random limbs
-	if (FMath::FRand() < 0.55f)
+	// ~60% chance cleanly missing 1 or 2 distal limbs (elbows/knees have clean disconnected mesh rings — zero triangle stretching!)
+	if (FMath::FRand() < 0.60f)
 	{
 		struct FLimbDef
 		{
@@ -181,31 +210,26 @@ void ADeadCivilianBody::ApplyRandomDismemberment()
 		};
 
 		TArray<FLimbDef> LimbPool = {
-			{ FName("upperarm_l"), FName("clavicle_l") },
 			{ FName("lowerarm_l"), FName("upperarm_l") },
-			{ FName("upperarm_r"), FName("clavicle_r") },
 			{ FName("lowerarm_r"), FName("upperarm_r") },
 			{ FName("calf_l"),     FName("thigh_l") },
-			{ FName("calf_r"),     FName("thigh_r") },
-			{ FName("thigh_l"),    FName("pelvis") },
-			{ FName("thigh_r"),    FName("pelvis") }
+			{ FName("calf_r"),     FName("thigh_r") }
 		};
 
-		const int32 NumLimbsToSever = (FMath::FRand() < 0.38f) ? 2 : 1;
+		const int32 NumLimbsToSever = (FMath::FRand() < 0.40f) ? 2 : 1;
 		for (int32 i = 0; i < NumLimbsToSever && LimbPool.Num() > 0; ++i)
 		{
 			const int32 PickIdx = FMath::RandRange(0, LimbPool.Num() - 1);
 			const FLimbDef Pick = LimbPool[PickIdx];
 			LimbPool.RemoveAtSwap(PickIdx);
 
-			if (SeveredBones.Contains(Pick.SeverBone) || SeveredBones.Contains(Pick.ParentBone))
+			if (SeveredBones.Contains(Pick.SeverBone))
 			{
 				continue;
 			}
 			if (BodyMesh->GetBoneIndex(Pick.SeverBone) != INDEX_NONE)
 			{
-				BodyMesh->HideBoneByName(Pick.SeverBone, PBO_Term);
-				SeveredBones.Add(Pick.SeverBone);
+				HideBoneSubtree(Pick.SeverBone);
 				AttachStumpCap(Pick.ParentBone, false);
 			}
 		}
@@ -389,12 +413,12 @@ void ADeadCivilianBody::PickUpToShoulder(USceneComponent* CameraComponent)
 		PickupBounds->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	}
 
-	// Slightly slumped limp pose while slung over the player's left shoulder
-	if (UAnimSequence* SlumpAnim = LoadObject<UAnimSequence>(nullptr, TEXT("/Game/3D_LOW_POLY_FarmerPack/Animations/Farmer/anim_Farmer_grab_low.anim_Farmer_grab_low")))
+	// Clean undistorted limp pose while slung over the player's left shoulder
+	if (UAnimSequence* SlumpAnim = LoadObject<UAnimSequence>(nullptr, TEXT("/Game/3D_LOW_POLY_FarmerPack/Animations/Farmer/anim_Farmer_idle_basic.anim_Farmer_idle_basic")))
 	{
 		BodyMesh->SetAnimationMode(EAnimationMode::AnimationSingleNode);
 		BodyMesh->SetAnimation(SlumpAnim);
-		BodyMesh->SetPosition(SlumpAnim->GetPlayLength() * 0.55f, false);
+		BodyMesh->SetPosition(SlumpAnim->GetPlayLength() * 0.25f, false);
 		BodyMesh->SetPlayRate(0.0f);
 		BodyMesh->Play(false);
 		BodyMesh->TickAnimation(0.0f, false);

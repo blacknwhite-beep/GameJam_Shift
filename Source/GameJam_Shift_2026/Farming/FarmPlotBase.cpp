@@ -33,7 +33,8 @@ AFarmPlotBase::AFarmPlotBase()
 
 	SoilMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("SoilMesh"));
 	SoilMesh->SetupAttachment(RootComponent);
-	SoilMesh->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+	SoilMesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	SoilMesh->SetCollisionResponseToAllChannels(ECR_Ignore);
 	SoilMesh->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
 	SoilMesh->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Block);
 	// The low dirt mound is walkable; do not let it carve holes/barriers into the navmesh.
@@ -58,7 +59,8 @@ AFarmPlotBase::AFarmPlotBase()
 	InteractionBox->SetupAttachment(RootComponent);
 	InteractionBox->SetBoxExtent(FVector(80.0f, 80.0f, 60.0f));
 	InteractionBox->SetRelativeLocation(FVector(0.0f, 0.0f, 50.0f));
-	InteractionBox->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+	InteractionBox->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	InteractionBox->SetCollisionResponseToAllChannels(ECR_Ignore);
 	InteractionBox->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
 	InteractionBox->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Block);
 	// Keep the box solid for player interaction traces, but let zombies path through
