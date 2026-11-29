@@ -91,6 +91,89 @@ namespace
 		OutLocation = Candidate;
 		return true;
 	}
+
+	/** Runtime safety pass: ensures all flower/grass/weed/plant/bush static & instanced meshes have NoCollision. */
+	void DisableFoliageCollisionInWorld(UWorld* World)
+	{
+		if (!World)
+		{
+			return;
+		}
+
+		static const TCHAR* FlowerKeywords[] = {
+			TEXT("flower"), TEXT("grass"), TEXT("daisy"), TEXT("tulip"), TEXT("poppy"),
+			TEXT("clover"), TEXT("wildflower"), TEXT("sunflower"), TEXT("lavender"),
+			TEXT("fern"), TEXT("weed"), TEXT("petal"), TEXT("blossom"), TEXT("dandelion"),
+			TEXT("bush"), TEXT("shrub"), TEXT("foliage"), TEXT("plant"), TEXT("herb"),
+			TEXT("reed"), TEXT("cattail"), TEXT("lily")
+		};
+		static const TCHAR* ExcludeKeywords[] = {
+			TEXT("barn"), TEXT("house"), TEXT("fence"), TEXT("wall"), TEXT("floor"),
+			TEXT("terrain"), TEXT("ground"), TEXT("road"), TEXT("rock"), TEXT("stone"),
+			TEXT("tree"), TEXT("trunk"), TEXT("log"), TEXT("stump"), TEXT("crate"),
+			TEXT("barrel"), TEXT("plot"), TEXT("crop"), TEXT("bed"), TEXT("shop"),
+			TEXT("grave"), TEXT("pond"), TEXT("water"), TEXT("silo"), TEXT("tractor"),
+			TEXT("truck"), TEXT("car"), TEXT("windmill"), TEXT("well"), TEXT("bridge"),
+			TEXT("gate"), TEXT("post"), TEXT("sign")
+		};
+
+		auto IsFlowerLike = [](const FString& Name) -> bool
+		{
+			if (Name.IsEmpty())
+			{
+				return false;
+			}
+			const FString Lower = Name.ToLower();
+			for (const TCHAR* Ex : ExcludeKeywords)
+			{
+				if (Lower.Contains(Ex))
+				{
+					return false;
+				}
+			}
+			for (const TCHAR* Kw : FlowerKeywords)
+			{
+				if (Lower.Contains(Kw))
+				{
+					return true;
+				}
+			}
+			return false;
+		};
+
+		int32 DisabledCount = 0;
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			AActor* Actor = *It;
+			if (!IsValid(Actor))
+			{
+				continue;
+			}
+			const bool bActorMatches = IsFlowerLike(Actor->GetName());
+
+			TInlineComponentArray<UStaticMeshComponent*> MeshComps(Actor);
+			for (UStaticMeshComponent* Comp : MeshComps)
+			{
+				if (!IsValid(Comp))
+				{
+					continue;
+				}
+				const FString MeshName = Comp->GetStaticMesh() ? Comp->GetStaticMesh()->GetName() : FString();
+				const FString MeshPath = Comp->GetStaticMesh() ? Comp->GetStaticMesh()->GetPathName() : FString();
+				if (bActorMatches || IsFlowerLike(MeshName) || IsFlowerLike(MeshPath))
+				{
+					Comp->SetCollisionProfileName(TEXT("NoCollision"));
+					Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+					Comp->SetCollisionResponseToAllChannels(ECR_Ignore);
+					Comp->CanCharacterStepUpOn = ECB_No;
+					Comp->SetGenerateOverlapEvents(false);
+					++DisabledCount;
+				}
+			}
+		}
+
+		UE_LOG(LogGameJam_Shift_2026, Log, TEXT("UDimensionShiftSubsystem: Disabled collision on %d flower/foliage components at runtime."), DisabledCount);
+	}
 }
 
 UDimensionShiftSubsystem::UDimensionShiftSubsystem()
@@ -185,6 +268,7 @@ void UDimensionShiftSubsystem::HandleFarmLevelShown()
 				UE_LOG(LogGameJam_Shift_2026, Log, TEXT("UDimensionShiftSubsystem: Spawned 6ft AFarmGraveActor behind the Red Barn at %s."), *GraveLoc.ToString());
 			}
 
+			DisableFoliageCollisionInWorld(World);
 			SyncFarmPlotsToCombat(World);
 			SyncLandminesToCombat(World);
 		}
@@ -217,31 +301,72 @@ void UDimensionShiftSubsystem::SyncFarmPlotsToCombat(UWorld* World) const
 		}
 	}
 
+	// FarmPlots (morning/Farm world) are the authoritative 1:1 source of truth.
+	// Every plot kept, moved, added, planted, watered, or deleted in Farm is mirrored into Combat.
+	TSet<AFarmPlotBase*> MatchedCombatPlots;
 	int32 SyncedCount = 0;
-	for (AFarmPlotBase* CombatPlot : CombatPlots)
+	int32 SpawnedCount = 0;
+	int32 DestroyedCount = 0;
+
+	for (AFarmPlotBase* FarmPlot : FarmPlots)
 	{
-		const FVector ExpectedFarmLoc = CombatPlot->GetActorLocation() + FarmWorldOffset;
-		AFarmPlotBase* BestFarmPlot = nullptr;
+		const FVector ExpectedCombatLoc = FarmPlot->GetActorLocation() - FarmWorldOffset;
+		const FRotator ExpectedCombatRot = FarmPlot->GetActorRotation();
+		const FVector ExpectedCombatScale = FarmPlot->GetActorScale3D();
+
+		AFarmPlotBase* BestCombatPlot = nullptr;
 		float BestDistSq = 250.0f * 250.0f;
 
-		for (AFarmPlotBase* FarmPlot : FarmPlots)
+		for (AFarmPlotBase* CombatPlot : CombatPlots)
 		{
-			const float DistSq = FVector::DistSquared2D(FarmPlot->GetActorLocation(), ExpectedFarmLoc);
+			if (MatchedCombatPlots.Contains(CombatPlot))
+			{
+				continue;
+			}
+			const float DistSq = FVector::DistSquared2D(CombatPlot->GetActorLocation(), ExpectedCombatLoc);
 			if (DistSq < BestDistSq)
 			{
 				BestDistSq = DistSq;
-				BestFarmPlot = FarmPlot;
+				BestCombatPlot = CombatPlot;
 			}
 		}
 
-		if (BestFarmPlot)
+		if (BestCombatPlot)
 		{
-			CombatPlot->ApplyMirroredState(BestFarmPlot);
+			MatchedCombatPlots.Add(BestCombatPlot);
+			BestCombatPlot->SetActorLocationAndRotation(ExpectedCombatLoc, ExpectedCombatRot, false, nullptr, ETeleportType::TeleportPhysics);
+			BestCombatPlot->SetActorScale3D(ExpectedCombatScale);
+			BestCombatPlot->ApplyMirroredState(FarmPlot);
 			++SyncedCount;
+		}
+		else
+		{
+			FActorSpawnParameters SpawnParams;
+			SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			UClass* PlotClass = FarmPlot->GetClass() ? FarmPlot->GetClass() : AFarmPlotBase::StaticClass();
+			if (AFarmPlotBase* NewCombatPlot = World->SpawnActor<AFarmPlotBase>(PlotClass, ExpectedCombatLoc, ExpectedCombatRot, SpawnParams))
+			{
+				NewCombatPlot->SetActorScale3D(ExpectedCombatScale);
+				NewCombatPlot->ApplyMirroredState(FarmPlot);
+				++SpawnedCount;
+				++SyncedCount;
+			}
 		}
 	}
 
-	UE_LOG(LogGameJam_Shift_2026, Log, TEXT("UDimensionShiftSubsystem: Mirrored %d Farm plots -> Combat world."), SyncedCount);
+	// Destroy any orphaned Combat plots that no longer exist in the Farm world (e.g. deleted in Farm).
+	for (AFarmPlotBase* CombatPlot : CombatPlots)
+	{
+		if (IsValid(CombatPlot) && !MatchedCombatPlots.Contains(CombatPlot))
+		{
+			CombatPlot->Destroy();
+			++DestroyedCount;
+		}
+	}
+
+	UE_LOG(LogGameJam_Shift_2026, Log,
+		TEXT("UDimensionShiftSubsystem: 1:1 Mirrored %d Farm plots -> Combat world (%d spawned, %d deleted)."),
+		SyncedCount, SpawnedCount, DestroyedCount);
 }
 
 void UDimensionShiftSubsystem::SyncLandminesToCombat(UWorld* World) const
