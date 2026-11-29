@@ -171,22 +171,18 @@ void UDimensionShiftSubsystem::HandleFarmLevelShown()
 				UE_LOG(LogGameJam_Shift_2026, Log, TEXT("UDimensionShiftSubsystem: Spawned AFarmHouseActor beside the Barn."));
 			}
 
-			// Ensure the 6ft grave pit exists behind the back wall of the Red Barn
+			// Ensure the true 6ft carved grave pit exists behind the back wall of the Red Barn
+			// Note: SM_FarmTerrain_WithGrave has a watertight 260x150cm cutout centered at (-700, -4020, 0),
+			// so spawn directly at Z = 0 relative to FarmWorldOffset rather than tracing through the hole!
 			TArray<AActor*> Graves;
 			UGameplayStatics::GetAllActorsOfClass(World, AFarmGraveActor::StaticClass(), Graves);
 			if (Graves.Num() == 0)
 			{
-				FVector GraveLoc = FarmWorldOffset + FVector(-700.0f, -4020.0f, 0.0f);
-				FHitResult GraveGroundHit;
-				FCollisionQueryParams GraveTraceParams(SCENE_QUERY_STAT(GraveGroundTrace), false);
-				if (World->LineTraceSingleByChannel(GraveGroundHit, GraveLoc + FVector(0.0f, 0.0f, 600.0f), GraveLoc - FVector(0.0f, 0.0f, 1200.0f), ECC_WorldStatic, GraveTraceParams))
-				{
-					GraveLoc = GraveGroundHit.ImpactPoint;
-				}
+				const FVector GraveLoc = FarmWorldOffset + FVector(-700.0f, -4020.0f, 0.0f);
 				FActorSpawnParameters Params;
 				Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 				World->SpawnActor<AFarmGraveActor>(AFarmGraveActor::StaticClass(), GraveLoc, FRotator::ZeroRotator, Params);
-				UE_LOG(LogGameJam_Shift_2026, Log, TEXT("UDimensionShiftSubsystem: Spawned AFarmGraveActor behind the Red Barn at %s."), *GraveLoc.ToString());
+				UE_LOG(LogGameJam_Shift_2026, Log, TEXT("UDimensionShiftSubsystem: Spawned 6ft AFarmGraveActor behind the Red Barn at %s."), *GraveLoc.ToString());
 			}
 
 			SyncFarmPlotsToCombat(World);
@@ -453,6 +449,8 @@ void UDimensionShiftSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	bShouldReturnToBed = false;
 	LastSleptBed.Reset();
 	PrototypeFarmPlatform.Reset();
+	// Suppress all on-screen debug texts so messages go to Output Log only and never cover the Top-Left Task List
+	GAreScreenMessagesEnabled = false;
 	UE_LOG(LogGameJam_Shift_2026, Log, TEXT("UDimensionShiftSubsystem initialized. Starting in Combat dimension with %d Gold and M1911 Classic."), CurrentGold);
 }
 
@@ -1074,39 +1072,47 @@ void UDimensionShiftSubsystem::TickDayNightClock(UWorld* World, float DeltaTime)
 		return;
 	}
 
+	// Rule 1: In the Farm world, time will NOT move past 12:00 AM (00:00) until the player sleeps & shifts to Combat.
+	if (CurrentDimension == EGameDimension::Farming && IsNightWindow())
+	{
+		CurrentTimeOfDay = 0.0f;
+		UpdateFarmSunForTimeOfDay(World);
+		return;
+	}
+
+	// Rule 2: In the Zombie/Combat world, time STOPS at 6:00 AM (06:00) and no more zombies spawn.
+	if (CurrentDimension == EGameDimension::Combat && !IsNightWindow())
+	{
+		CurrentTimeOfDay = 6.0f;
+		return;
+	}
+
 	const bool bWasNight = IsNightWindow();
 
 	// 06:00 -> 24:00 (18 in-game hours) = 5 real-time minutes (300s) => 0.060 in-game hours per real second
 	// 00:00 -> 06:00 (6 in-game hours)  = 3 real-time minutes (180s) => 0.03333 in-game hours per real second
-	const float HoursPerRealSecond = IsNightWindow() ? (6.0f / 180.0f) : (18.0f / 300.0f);
+	const float HoursPerRealSecond = bWasNight ? (6.0f / 180.0f) : (18.0f / 300.0f);
 	CurrentTimeOfDay += DeltaTime * HoursPerRealSecond;
 
-	if (CurrentTimeOfDay >= 24.0f)
+	if (CurrentDimension == EGameDimension::Farming && CurrentTimeOfDay >= 24.0f)
 	{
-		CurrentTimeOfDay = FMath::Fmod(CurrentTimeOfDay, 24.0f);
-	}
-
-	const bool bNowNight = IsNightWindow();
-	if (bWasNight && !bNowNight)
-	{
-		++CurrentDay;
-		// A new day: any crop watered through its 3rd phase before the player slept now matures.
-		MatureSleepReadyCrops(World);
-		if (GEngine)
-		{
-			GEngine->AddOnScreenDebugMessage(9181, 5.0f, FColor::Green,
-				FString::Printf(TEXT(">>> [06:00 AM - DAY %d] Dawn breaks! Press [LEFT SHIFT] to return to the Farm!"), CurrentDay));
-		}
-	}
-	else if (!bWasNight && bNowNight)
-	{
+		// Hit 12:00 AM in Farm -> freeze at 00:00 until player sleeps!
+		CurrentTimeOfDay = 0.0f;
 		SyncFarmPlotsToCombat(World);
 		SyncLandminesToCombat(World);
-		if (GEngine)
-		{
-			GEngine->AddOnScreenDebugMessage(9181, 5.0f, FColor::Red,
-				TEXT(">>> [12:00 AM - MIDNIGHT] Zombie Night begins! Press [LEFT SHIFT] when ready to enter Combat!"));
-		}
+		UE_LOG(LogGameJam_Shift_2026, Log, TEXT("[CLOCK] 12:00 AM reached in Farm — clock paused until player sleeps."));
+	}
+	else if (CurrentDimension == EGameDimension::Combat && bWasNight && CurrentTimeOfDay >= 6.0f)
+	{
+		// Hit 6:00 AM in Zombie world -> freeze at 06:00, increment day, mature watered crops, stop zombie spawning!
+		CurrentTimeOfDay = 6.0f;
+		++CurrentDay;
+		MatureSleepReadyCrops(World);
+		UE_LOG(LogGameJam_Shift_2026, Log, TEXT("[CLOCK] 06:00 AM reached in Combat (Day %d) — clock paused and zombie spawning halted."), CurrentDay);
+	}
+	else if (CurrentTimeOfDay >= 24.0f)
+	{
+		CurrentTimeOfDay = FMath::Fmod(CurrentTimeOfDay, 24.0f);
 	}
 
 	UpdateFarmSunForTimeOfDay(World);
@@ -1120,40 +1126,52 @@ void UDimensionShiftSubsystem::AdvanceTimeByRealMinute(UWorld* WorldContext)
 	}
 
 	UWorld* World = WorldContext ? WorldContext : GetWorld();
-	const bool bWasNight = IsNightWindow();
 
-	// Advance by the exact in-game equivalent of 1 real-time minute:
-	//   - During Farm phase (06:00 -> 24:00): 18h / 5 min = +3.6 in-game hours (3h 36m)
-	//   - During Night phase (00:00 -> 06:00): 6h / 3 min = +2.0 in-game hours
+	// Respect the same 12:00 AM Farm freeze and 6:00 AM Combat freeze
+	if (CurrentDimension == EGameDimension::Farming && IsNightWindow())
+	{
+		CurrentTimeOfDay = 0.0f;
+		return;
+	}
+	if (CurrentDimension == EGameDimension::Combat && !IsNightWindow())
+	{
+		CurrentTimeOfDay = 6.0f;
+		return;
+	}
+
+	const bool bWasNight = IsNightWindow();
 	const float DeltaHours = bWasNight ? 2.0f : 3.6f;
 	CurrentTimeOfDay += DeltaHours;
-	if (CurrentTimeOfDay >= 24.0f)
-	{
-		CurrentTimeOfDay = FMath::Fmod(CurrentTimeOfDay, 24.0f);
-	}
 
-	const bool bNowNight = IsNightWindow();
-	if (bWasNight && !bNowNight)
+	if (CurrentDimension == EGameDimension::Farming && CurrentTimeOfDay >= 24.0f)
 	{
-		++CurrentDay;
-		MatureSleepReadyCrops(World);
-	}
-
-	if (World)
-	{
-		if (!bWasNight && bNowNight)
+		CurrentTimeOfDay = 0.0f;
+		if (World)
 		{
 			SyncFarmPlotsToCombat(World);
 			SyncLandminesToCombat(World);
 		}
+	}
+	else if (CurrentDimension == EGameDimension::Combat && bWasNight && CurrentTimeOfDay >= 6.0f)
+	{
+		CurrentTimeOfDay = 6.0f;
+		++CurrentDay;
+		if (World)
+		{
+			MatureSleepReadyCrops(World);
+		}
+	}
+	else if (CurrentTimeOfDay >= 24.0f)
+	{
+		CurrentTimeOfDay = FMath::Fmod(CurrentTimeOfDay, 24.0f);
+	}
+
+	if (World)
+	{
 		UpdateFarmSunForTimeOfDay(World);
 	}
 
-	if (GEngine)
-	{
-		GEngine->AddOnScreenDebugMessage(9182, 3.0f, FColor::Cyan,
-			FString::Printf(TEXT("[DEV TIME +1 MIN] Clock advanced to %s (%s)"), *GetFormattedTime24H(), *GetFormattedTime12H()));
-	}
+	UE_LOG(LogGameJam_Shift_2026, Log, TEXT("[DEV TIME +1 MIN] Clock advanced to %s (%s)"), *GetFormattedTime24H(), *GetFormattedTime12H());
 }
 
 void UDimensionShiftSubsystem::UpdateFarmSunForTimeOfDay(UWorld* World) const

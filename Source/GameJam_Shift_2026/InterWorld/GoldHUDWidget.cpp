@@ -2,6 +2,10 @@
 
 #include "InterWorld/GoldHUDWidget.h"
 #include "DimensionShiftSubsystem.h"
+#include "Farming/FarmPlotBase.h"
+#include "Farming/FarmGraveActor.h"
+#include "Farming/DeadCivilianBody.h"
+#include "EngineUtils.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/CanvasPanel.h"
@@ -29,6 +33,46 @@ void UGoldHUDWidget::NativeOnInitialized()
 
 	UCanvasPanel* RootCanvas = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("GoldRootCanvas"));
 	WidgetTree->RootWidget = RootCanvas;
+
+	// =========================================================================
+	// 0. TOP-LEFT: OBJECTIVE / TASK LIST PANEL (replaces on-screen debug text)
+	// =========================================================================
+	TaskListCardBorder = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("TaskListCardBorder"));
+	TaskListCardBorder->SetBrushColor(FLinearColor(0.04f, 0.06f, 0.08f, 0.86f));
+	TaskListCardBorder->SetPadding(FMargin(16.0f, 12.0f));
+	if (UCanvasPanelSlot* TaskSlot = RootCanvas->AddChildToCanvas(TaskListCardBorder))
+	{
+		TaskSlot->SetAnchors(FAnchors(0.0f, 0.0f));
+		TaskSlot->SetAlignment(FVector2D(0.0f, 0.0f));
+		TaskSlot->SetPosition(FVector2D(26.0f, 22.0f));
+		TaskSlot->SetAutoSize(true);
+	}
+
+	UVerticalBox* TaskVBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("TaskVBox"));
+	TaskListCardBorder->SetContent(TaskVBox);
+
+	TaskListHeaderText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("TaskListHeaderText"));
+	TaskListHeaderText->SetText(FText::FromString(TEXT("TASKS")));
+	TaskListHeaderText->SetColorAndOpacity(FSlateColor(FLinearColor(0.95f, 0.82f, 0.42f, 1.0f)));
+	{
+		FSlateFontInfo F = TaskListHeaderText->GetFont();
+		F.Size = 13;
+		TaskListHeaderText->SetFont(F);
+	}
+	if (UVerticalBoxSlot* HSlot = TaskVBox->AddChildToVerticalBox(TaskListHeaderText))
+	{
+		HSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 6.0f));
+	}
+
+	TaskListBodyText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("TaskListBodyText"));
+	TaskListBodyText->SetText(FText::FromString(TEXT("[ ] Plant your crops\n[ ] Water your crops")));
+	TaskListBodyText->SetColorAndOpacity(FSlateColor(FLinearColor(0.92f, 0.94f, 0.96f, 1.0f)));
+	{
+		FSlateFontInfo F = TaskListBodyText->GetFont();
+		F.Size = 12;
+		TaskListBodyText->SetFont(F);
+	}
+	TaskVBox->AddChildToVerticalBox(TaskListBodyText);
 
 	// =========================================================================
 	// 1. TOP-RIGHT: GOLD BALANCE BADGE
@@ -192,6 +236,7 @@ void UGoldHUDWidget::NativeConstruct()
 	}
 
 	RefreshClockDisplay();
+	RefreshTaskList();
 }
 
 void UGoldHUDWidget::NativeDestruct()
@@ -236,6 +281,120 @@ void UGoldHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	}
 
 	RefreshClockDisplay();
+
+	TaskRefreshAccum += InDeltaTime;
+	if (TaskRefreshAccum >= 0.25f)
+	{
+		TaskRefreshAccum = 0.0f;
+		RefreshTaskList();
+	}
+}
+
+void UGoldHUDWidget::RefreshTaskList()
+{
+	UWorld* World = GetWorld();
+	UDimensionShiftSubsystem* Sub = (World && World->GetGameInstance())
+		? World->GetGameInstance()->GetSubsystem<UDimensionShiftSubsystem>()
+		: nullptr;
+	if (!Sub || !TaskListHeaderText || !TaskListBodyText || !TaskListCardBorder)
+	{
+		return;
+	}
+
+	if (Sub->bIsStartMenuActive)
+	{
+		TaskListCardBorder->SetVisibility(ESlateVisibility::Collapsed);
+		return;
+	}
+	TaskListCardBorder->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+
+	const bool bInCombat = (Sub->GetCurrentDimension() == EGameDimension::Combat);
+	if (bInCombat)
+	{
+		TaskListCardBorder->SetBrushColor(FLinearColor(0.11f, 0.035f, 0.04f, 0.86f));
+		TaskListHeaderText->SetText(FText::FromString(TEXT("TASKS")));
+		TaskListHeaderText->SetColorAndOpacity(FSlateColor(FLinearColor(1.0f, 0.45f, 0.38f, 1.0f)));
+		TaskListBodyText->SetText(FText::FromString(TEXT("- Survive and defend your crops")));
+		TaskListBodyText->SetColorAndOpacity(FSlateColor(FLinearColor(0.98f, 0.88f, 0.86f, 1.0f)));
+		return;
+	}
+
+	// FARM WORLD TASKS
+	TaskListCardBorder->SetBrushColor(FLinearColor(0.04f, 0.07f, 0.06f, 0.86f));
+	TaskListHeaderText->SetText(FText::FromString(TEXT("TASKS")));
+	TaskListHeaderText->SetColorAndOpacity(FSlateColor(FLinearColor(0.62f, 0.96f, 0.70f, 1.0f)));
+
+	bool bAnyPlanted = false;
+	bool bAnyWatered = false;
+	for (TActorIterator<AFarmPlotBase> It(World); It; ++It)
+	{
+		AFarmPlotBase* Plot = *It;
+		if (IsValid(Plot) && Plot->GetActorLocation().Z < -10000.0f)
+		{
+			if (Plot->GetCurrentStage() != ECropStage::Empty)
+			{
+				bAnyPlanted = true;
+				if (Plot->IsWatered() || Plot->IsAwaitingSleepGrowth() || Plot->GetCurrentStage() == ECropStage::Mature)
+				{
+					bAnyWatered = true;
+				}
+			}
+		}
+	}
+
+	TArray<FString> Lines;
+	Lines.Add(bAnyPlanted ? TEXT("[x] Plant your crops") : TEXT("[ ] Plant your crops"));
+	Lines.Add(bAnyWatered ? TEXT("[x] Water your crops") : TEXT("[ ] Water your crops"));
+
+	// From the 2nd night / day onward (CurrentDay >= 2): include body burial & burning tasks
+	if (Sub->CurrentDay >= 2)
+	{
+		AFarmGraveActor* Grave = nullptr;
+		for (TActorIterator<AFarmGraveActor> It(World); It; ++It)
+		{
+			if (IsValid(*It))
+			{
+				Grave = *It;
+				break;
+			}
+		}
+
+		int32 UnburiedBodies = 0;
+		for (TActorIterator<ADeadCivilianBody> It(World); It; ++It)
+		{
+			ADeadCivilianBody* Body = *It;
+			if (IsValid(Body) && Body->GetActorLocation().Z < -10000.0f && Body->GetActorLocation().Z > -20040.0f)
+			{
+				++UnburiedBodies;
+			}
+		}
+
+		if (Grave && Grave->IsFullForBurning())
+		{
+			Lines.Add(TEXT("[ ] Burn the bodies (Equip Lighter [2])"));
+		}
+		else if (Grave && Grave->IsBurning())
+		{
+			Lines.Add(TEXT("[...] Burning the bodies..."));
+		}
+		else if (UnburiedBodies > 0)
+		{
+			Lines.Add(FString::Printf(TEXT("[ ] Bury the bodies (%d left)"), UnburiedBodies));
+		}
+		else
+		{
+			Lines.Add(TEXT("[x] Bury the bodies"));
+		}
+	}
+
+	// "Go to sleep" ONLY appears once the clock hits 12:00 AM (IsNightWindow() == true)
+	if (Sub->IsNightWindow())
+	{
+		Lines.Add(TEXT("[ ] Go to sleep"));
+	}
+
+	TaskListBodyText->SetText(FText::FromString(FString::Join(Lines, TEXT("\n"))));
+	TaskListBodyText->SetColorAndOpacity(FSlateColor(FLinearColor(0.93f, 0.95f, 0.94f, 1.0f)));
 }
 
 void UGoldHUDWidget::RefreshClockDisplay()

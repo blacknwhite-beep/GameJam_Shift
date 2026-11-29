@@ -8,12 +8,15 @@
 
 class USceneComponent;
 class UBoxComponent;
+class UStaticMeshComponent;
+class UPointLightComponent;
 class ADeadCivilianBody;
 
 /**
- * A 6ft+ grave-sized freshly-dug open pit located behind the Red Barn in the Farm dimension.
- * When the player is near the grave, looking at it, and carrying a dead civilian body on their
- * shoulder, Left-Clicking dumps the body into the grave.
+ * A true 6ft+ (205 cm) deep freshly-dug open grave pit located behind the Red Barn
+ * in the Farm dimension. Holds up to 6 stacked dead civilian bodies cleanly below ground
+ * level. Once 6 bodies are inside, equipping the Lighter [2] and Left-Clicking ignites
+ * a roaring fire covering all 6 bodies, which then despawn so more can be buried.
  */
 UCLASS()
 class GAMEJAM_SHIFT_2026_API AFarmGraveActor : public AActor
@@ -23,10 +26,26 @@ class GAMEJAM_SHIFT_2026_API AFarmGraveActor : public AActor
 public:
 	AFarmGraveActor();
 
-	/** Dumps the carried civilian body into this grave pit. */
-	void DumpBodyIntoGrave(ADeadCivilianBody* Body);
+	static constexpr int32 MaxBodyCapacity = 6;
 
-	/** Number of bodies currently dumped in this grave. */
+	virtual void Tick(float DeltaTime) override;
+
+	/** True when the grave has room for another body (< 6) and is not currently burning. */
+	bool CanAcceptBody() const { return !bIsBurning && DumpedBodies.Num() < MaxBodyCapacity; }
+
+	/** True when the grave has reached 6 bodies and is ready to be burned with the Lighter. */
+	bool IsFullForBurning() const { return !bIsBurning && DumpedBodies.Num() >= MaxBodyCapacity; }
+
+	/** True while the grave fire is actively burning the bodies. */
+	bool IsBurning() const { return bIsBurning; }
+
+	/** Dumps the carried civilian body neatly inside the 6ft grave pit. Returns true if accepted. */
+	bool DumpBodyIntoGrave(ADeadCivilianBody* Body);
+
+	/** Ignites a roaring fire over all 6 bodies in the grave, then despawns them. Returns true if started. */
+	bool BurnBodies();
+
+	/** Number of bodies currently inside this grave (0..6). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Grave")
 	int32 DumpedBodyCount = 0;
 
@@ -37,9 +56,24 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Grave")
 	TObjectPtr<USceneComponent> RootScene;
 
-	/** Generous visibility-blocking box so looking anywhere at the grave triggers dump interaction. */
+	/** Visibility-blocking box covering the grave opening for dumping & lighting interactions. */
 	UPROPERTY(VisibleAnywhere, Category = "Grave")
 	TObjectPtr<UBoxComponent> GraveInteractBounds;
 
+	/** Bodies currently stacked inside the grave pit (max 6). */
+	UPROPERTY()
+	TArray<TObjectPtr<ADeadCivilianBody>> DumpedBodies;
+
+	/** Temporary fire & smoke components active during BurnBodies(). */
+	UPROPERTY()
+	TArray<TObjectPtr<UStaticMeshComponent>> ActiveFireMeshes;
+
+	UPROPERTY()
+	TObjectPtr<UPointLightComponent> ActiveFireLight;
+
+	bool bIsBurning = false;
+	float BurnElapsed = 0.0f;
+
 	void BuildGraveVisuals();
+	void FinishBurningAndDespawnBodies();
 };

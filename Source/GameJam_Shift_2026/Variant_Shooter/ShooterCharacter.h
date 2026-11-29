@@ -368,6 +368,21 @@ public:
 	/** If carrying a body while near and looking at the grave behind the barn, dumps the body in on Left Click. */
 	bool TryDumpCarriedBodyInGrave();
 
+	/** If Lighter [2] is equipped while near and looking at a full 6-body grave, ignites & burns the bodies. */
+	bool TryBurnGraveBodies();
+
+	/** Updates visibility and flickering flame of the First-Person Lighter model when Lighter [2] is equipped in Farm. */
+	void UpdateLighterViewmodel(float DeltaTime);
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UStaticMeshComponent> FirstPersonLighterMesh;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UStaticMeshComponent> FirstPersonLighterFlame;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UPointLightComponent> FirstPersonLighterLight;
+
 	/** Currently carried dead civilian body slung over the left shoulder in Farm */
 	UPROPERTY()
 	TObjectPtr<class ADeadCivilianBody> CarriedBody;

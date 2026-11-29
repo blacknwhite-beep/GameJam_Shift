@@ -2,26 +2,28 @@
 
 #include "FarmGraveActor.h"
 #include "DeadCivilianBody.h"
+#include "GameJam_Shift_2026.h"
 #include "Components/SceneComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInstanceDynamic.h"
-#include "Engine/Engine.h"
 
 AFarmGraveActor::AFarmGraveActor()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;
 
 	RootScene = CreateDefaultSubobject<USceneComponent>(TEXT("RootScene"));
 	SetRootComponent(RootScene);
 
-	// 6ft+ grave interaction box (~260 x 150 cm footprint, 130 cm tall so looking down at the grave always hits)
+	// Covers the 260 x 150 cm grave opening (and extends down into the 6ft pit + slightly above grass)
 	GraveInteractBounds = CreateDefaultSubobject<UBoxComponent>(TEXT("GraveInteractBounds"));
 	GraveInteractBounds->SetupAttachment(RootScene);
-	GraveInteractBounds->SetBoxExtent(FVector(135.0f, 82.0f, 65.0f));
-	GraveInteractBounds->SetRelativeLocation(FVector(0.0f, 0.0f, 40.0f));
+	GraveInteractBounds->SetBoxExtent(FVector(140.0f, 85.0f, 120.0f));
+	GraveInteractBounds->SetRelativeLocation(FVector(0.0f, 0.0f, -60.0f));
 	GraveInteractBounds->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	GraveInteractBounds->SetCollisionObjectType(ECC_WorldDynamic);
 	GraveInteractBounds->SetCollisionResponseToAllChannels(ECR_Ignore);
@@ -57,9 +59,9 @@ void AFarmGraveActor::BuildGraveVisuals()
 		return MID;
 	};
 
-	UMaterialInstanceDynamic* PitVoidMat   = MakeMat(FLinearColor(0.012f, 0.008f, 0.006f, 1.0f)); // Pitch-dark 6ft grave depth
-	UMaterialInstanceDynamic* InnerWallMat = MakeMat(FLinearColor(0.055f, 0.036f, 0.022f, 1.0f)); // Damp dark excavated subsoil
-	UMaterialInstanceDynamic* DirtRimMat   = MakeMat(FLinearColor(0.14f,  0.095f, 0.055f, 1.0f)); // Freshly dug brown topsoil
+	UMaterialInstanceDynamic* PitFloorMat  = MakeMat(FLinearColor(0.025f, 0.016f, 0.010f, 1.0f)); // Deep dark earthen bottom (-205 cm)
+	UMaterialInstanceDynamic* InnerWallMat = MakeMat(FLinearColor(0.065f, 0.042f, 0.024f, 1.0f)); // Steep dark excavated soil walls
+	UMaterialInstanceDynamic* DirtRimMat   = MakeMat(FLinearColor(0.14f,  0.095f, 0.055f, 1.0f)); // Freshly dug brown topsoil rim
 	UMaterialInstanceDynamic* DirtMoundMat = MakeMat(FLinearColor(0.16f,  0.108f, 0.062f, 1.0f)); // Excavated dirt mound
 	UMaterialInstanceDynamic* WoodMat      = MakeMat(FLinearColor(0.24f,  0.15f,  0.08f,  1.0f)); // Shovel handle
 	UMaterialInstanceDynamic* MetalMat     = MakeMat(FLinearColor(0.22f,  0.23f,  0.25f,  1.0f)); // Shovel blade
@@ -89,66 +91,244 @@ void AFarmGraveActor::BuildGraveVisuals()
 		Comp->RegisterComponent();
 	};
 
-	// Grave opening: 230 cm long (X: -115..+115, >6ft) x 110 cm wide (Y: -55..+55)
-	// 1. Pitch-dark grave pit bottom (sits just above grass at Z=2cm, surrounded by raised earthen rim)
-	AddPart(CubeMesh, FVector(0.0f, 0.0f, 2.0f), FVector(2.30f, 1.10f, 0.04f), FRotator::ZeroRotator, PitVoidMat, false);
+	// True 6ft+ deep grave pit matching the watertight 260 x 150 cm cutout in SM_FarmTerrain_WithGrave:
+	// Opening: X = [-130 .. +130] (260 cm), Y = [-75 .. +75] (150 cm), Depth: Z = 0 down to -205 cm (~6.7 ft!)
+	// 1. Solid earthen pit floor at Z = -205 cm
+	AddPart(CubeMesh, FVector(0.0f, 0.0f, -210.0f), FVector(2.85f, 1.75f, 0.10f), FRotator::ZeroRotator, PitFloorMat, true);
 
-	// 2. Four steep dark inner earthen walls rising from the pit bottom to the dug rim (Z=0..26cm)
-	// Long sides (North/South along X)
-	AddPart(CubeMesh, FVector(0.0f,  60.0f, 13.0f), FVector(2.44f, 0.14f, 0.26f), FRotator::ZeroRotator, InnerWallMat, false);
-	AddPart(CubeMesh, FVector(0.0f, -60.0f, 13.0f), FVector(2.44f, 0.14f, 0.26f), FRotator::ZeroRotator, InnerWallMat, false);
-	// Short ends (East/West along Y)
-	AddPart(CubeMesh, FVector( 120.0f, 0.0f, 13.0f), FVector(0.14f, 1.32f, 0.26f), FRotator::ZeroRotator, InnerWallMat, false);
-	AddPart(CubeMesh, FVector(-120.0f, 0.0f, 13.0f), FVector(0.14f, 1.32f, 0.26f), FRotator::ZeroRotator, InnerWallMat, false);
+	// 2. Four steep solid earthen walls descending from Z = +12 cm rim all the way down to Z = -210 cm (222 cm tall!)
+	// North / South long walls
+	AddPart(CubeMesh, FVector(0.0f,  82.0f, -99.0f), FVector(2.86f, 0.16f, 2.22f), FRotator::ZeroRotator, InnerWallMat, true);
+	AddPart(CubeMesh, FVector(0.0f, -82.0f, -99.0f), FVector(2.86f, 0.16f, 2.22f), FRotator::ZeroRotator, InnerWallMat, true);
+	// East / West short walls
+	AddPart(CubeMesh, FVector( 137.0f, 0.0f, -99.0f), FVector(0.16f, 1.78f, 2.22f), FRotator::ZeroRotator, InnerWallMat, true);
+	AddPart(CubeMesh, FVector(-137.0f, 0.0f, -99.0f), FVector(0.16f, 1.78f, 2.22f), FRotator::ZeroRotator, InnerWallMat, true);
 
-	// 3. Sloped outer topsoil berms around all 4 sides so the grave blends naturally into the grass
-	AddPart(CubeMesh, FVector(0.0f,  84.0f, 9.0f),  FVector(2.85f, 0.48f, 0.22f), FRotator(0.0f, 0.0f,  22.0f), DirtRimMat, false);
-	AddPart(CubeMesh, FVector(0.0f, -84.0f, 9.0f),  FVector(2.85f, 0.48f, 0.22f), FRotator(0.0f, 0.0f, -22.0f), DirtRimMat, false);
-	AddPart(CubeMesh, FVector( 144.0f, 0.0f, 9.0f), FVector(0.48f, 1.65f, 0.22f), FRotator(-22.0f, 0.0f, 0.0f), DirtRimMat, false);
-	AddPart(CubeMesh, FVector(-144.0f, 0.0f, 9.0f), FVector(0.48f, 1.65f, 0.22f), FRotator( 22.0f, 0.0f, 0.0f), DirtRimMat, false);
+	// 3. Subtle low topsoil lip around the cutout edge (Z = 0..14 cm) blending into the farm grass
+	AddPart(CubeMesh, FVector(0.0f,  98.0f, 4.0f),  FVector(3.15f, 0.42f, 0.18f), FRotator(0.0f, 0.0f,  18.0f), DirtRimMat, false);
+	AddPart(CubeMesh, FVector(0.0f, -98.0f, 4.0f),  FVector(3.15f, 0.42f, 0.18f), FRotator(0.0f, 0.0f, -18.0f), DirtRimMat, false);
+	AddPart(CubeMesh, FVector( 155.0f, 0.0f, 4.0f), FVector(0.42f, 1.95f, 0.18f), FRotator(-18.0f, 0.0f, 0.0f), DirtRimMat, false);
+	AddPart(CubeMesh, FVector(-155.0f, 0.0f, 4.0f), FVector(0.42f, 1.95f, 0.18f), FRotator( 18.0f, 0.0f, 0.0f), DirtRimMat, false);
 
-	// 4. Big freshly-excavated pile of dirt heaped beside the back edge (-Y) of the grave
+	// 4. Excavated pile of dug-up dirt heaped beside the back edge (-Y) of the grave
 	if (SphereMesh)
 	{
-		AddPart(SphereMesh, FVector(-35.0f, -135.0f, 16.0f), FVector(1.55f, 0.95f, 0.58f), FRotator(0.0f,  12.0f, 0.0f), DirtMoundMat, true);
-		AddPart(SphereMesh, FVector( 45.0f, -128.0f, 14.0f), FVector(1.30f, 0.85f, 0.50f), FRotator(0.0f, -18.0f, 0.0f), DirtMoundMat, true);
-		AddPart(SphereMesh, FVector(  5.0f, -148.0f, 22.0f), FVector(1.10f, 0.72f, 0.46f), FRotator(0.0f,   5.0f, 0.0f), DirtRimMat, false);
-		// Smaller scattered dirt clods around the rim
-		AddPart(SphereMesh, FVector(-155.0f,  62.0f, 6.0f), FVector(0.42f, 0.35f, 0.18f), FRotator::ZeroRotator, DirtRimMat, false);
-		AddPart(SphereMesh, FVector( 152.0f, -55.0f, 7.0f), FVector(0.48f, 0.38f, 0.20f), FRotator::ZeroRotator, DirtRimMat, false);
+		AddPart(SphereMesh, FVector(-40.0f, -165.0f, 18.0f), FVector(1.75f, 1.05f, 0.65f), FRotator(0.0f,  12.0f, 0.0f), DirtMoundMat, true);
+		AddPart(SphereMesh, FVector( 50.0f, -158.0f, 16.0f), FVector(1.45f, 0.92f, 0.56f), FRotator(0.0f, -18.0f, 0.0f), DirtMoundMat, true);
+		AddPart(SphereMesh, FVector(  5.0f, -178.0f, 26.0f), FVector(1.20f, 0.78f, 0.50f), FRotator(0.0f,   5.0f, 0.0f), DirtRimMat, false);
 	}
 
-	// 5. Shovel stabbed upright into the excavated dirt mound beside the grave
+	// 5. Shovel stabbed upright into the excavated dirt mound
 	if (CylinderMesh)
 	{
-		AddPart(CylinderMesh, FVector(65.0f, -135.0f, 68.0f), FVector(0.045f, 0.045f, 1.15f), FRotator(14.0f, 22.0f, -8.0f), WoodMat, false);
-		AddPart(CubeMesh,     FVector(55.0f, -132.0f, 24.0f), FVector(0.24f,  0.04f,  0.30f), FRotator(14.0f, 22.0f, -8.0f), MetalMat, false);
+		AddPart(CylinderMesh, FVector(75.0f, -162.0f, 70.0f), FVector(0.045f, 0.045f, 1.18f), FRotator(14.0f, 22.0f, -8.0f), WoodMat, false);
+		AddPart(CubeMesh,     FVector(65.0f, -159.0f, 26.0f), FVector(0.24f,  0.04f,  0.30f), FRotator(14.0f, 22.0f, -8.0f), MetalMat, false);
 	}
 }
 
-void AFarmGraveActor::DumpBodyIntoGrave(ADeadCivilianBody* Body)
+bool AFarmGraveActor::DumpBodyIntoGrave(ADeadCivilianBody* Body)
 {
-	if (!Body)
+	if (!Body || !CanAcceptBody())
 	{
+		return false;
+	}
+
+	// Cleanly stack up to 6 bodies INSIDE the 205 cm deep pit (all 6 fit well below grass level Z=0!)
+	// Layer 0: -195, Layer 1: -168, Layer 2: -141, Layer 3: -114, Layer 4: -87, Layer 5: -60
+	const int32 SlotIndex = DumpedBodies.Num();
+	const float StackZ = -195.0f + SlotIndex * 27.0f;
+	const float OffsetX = FMath::FRandRange(-18.0f, 18.0f);
+	const float OffsetY = FMath::FRandRange(-16.0f, 16.0f);
+
+	const FVector GraveDropWorld = GetActorTransform().TransformPosition(FVector(OffsetX, OffsetY, StackZ));
+	// Align bodies lengthwise along the 260cm X axis so they lie neatly inside the pit
+	const float GraveYaw = GetActorRotation().Yaw + (FMath::RandBool() ? 0.0f : 180.0f) + FMath::FRandRange(-10.0f, 10.0f);
+
+	Body->DumpIntoGrave(GraveDropWorld, GraveYaw);
+	DumpedBodies.Add(Body);
+	DumpedBodyCount = DumpedBodies.Num();
+
+	UE_LOG(LogGameJam_Shift_2026, Log, TEXT("[GRAVE] Dumped body #%d/%d into 6ft grave at Z=%.1f."),
+		DumpedBodyCount, MaxBodyCapacity, GraveDropWorld.Z);
+	return true;
+}
+
+bool AFarmGraveActor::BurnBodies()
+{
+	if (!IsFullForBurning())
+	{
+		return false;
+	}
+
+	UStaticMesh* ConeMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cone.Cone"));
+	UStaticMesh* SphereMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Dev_Blueprint/Crops/Materials/M_CropBase.M_CropBase"));
+
+	ActiveFireMeshes.Reset();
+	bIsBurning = true;
+	BurnElapsed = 0.0f;
+	SetActorTickEnabled(true);
+
+	if (ConeMesh && SphereMesh && BaseMat)
+	{
+		auto MakeFireMID = [&](const FLinearColor& Col, const FLinearColor& Emissive) -> UMaterialInstanceDynamic*
+		{
+			UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BaseMat, this);
+			if (MID)
+			{
+				MID->SetVectorParameterValue(TEXT("Color"), Col);
+				MID->SetVectorParameterValue(TEXT("Emissive"), Emissive);
+			}
+			return MID;
+		};
+
+		UMaterialInstanceDynamic* OuterFlameMat = MakeFireMID(FLinearColor(1.0f, 0.28f, 0.02f, 1.0f), FLinearColor(4.5f, 1.2f, 0.08f, 1.0f));
+		UMaterialInstanceDynamic* InnerFlameMat = MakeFireMID(FLinearColor(1.0f, 0.78f, 0.14f, 1.0f), FLinearColor(6.0f, 3.4f, 0.35f, 1.0f));
+		UMaterialInstanceDynamic* EmberMat      = MakeFireMID(FLinearColor(0.85f, 0.16f, 0.02f, 1.0f), FLinearColor(3.0f, 0.45f, 0.04f, 1.0f));
+
+		// Glowing ember bed covering all 6 bodies across the grave pit
+		UStaticMeshComponent* EmberBed = NewObject<UStaticMeshComponent>(this);
+		EmberBed->SetStaticMesh(SphereMesh);
+		EmberBed->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		EmberBed->SetCastShadow(false);
+		EmberBed->SetRelativeLocation(FVector(0.0f, 0.0f, -40.0f));
+		EmberBed->SetRelativeScale3D(FVector(2.35f, 1.25f, 0.25f));
+		EmberBed->SetMaterial(0, EmberMat);
+		EmberBed->SetupAttachment(RootScene);
+		EmberBed->RegisterComponent();
+		ActiveFireMeshes.Add(EmberBed);
+
+		// 14 roaring flame tongues covering the entire grave length & width above the 6 bodies
+		for (int32 i = 0; i < 14; ++i)
+		{
+			const float T = (i / 13.0f) * 2.0f - 1.0f; // -1 .. +1 along X
+			const float FX = T * 105.0f + FMath::FRandRange(-12.0f, 12.0f);
+			const float FY = FMath::FRandRange(-48.0f, 48.0f);
+			const float FZ = FMath::FRandRange(-25.0f, 18.0f);
+			const bool bInner = (i % 2 == 0);
+
+			UStaticMeshComponent* Flame = NewObject<UStaticMeshComponent>(this);
+			Flame->SetStaticMesh(ConeMesh);
+			Flame->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Flame->SetCastShadow(false);
+			Flame->SetRelativeLocation(FVector(FX, FY, FZ));
+			Flame->SetRelativeRotation(FRotator(FMath::FRandRange(-12.0f, 12.0f), FMath::FRandRange(0.0f, 360.0f), FMath::FRandRange(-12.0f, 12.0f)));
+			const float BaseXY = bInner ? FMath::FRandRange(0.32f, 0.50f) : FMath::FRandRange(0.45f, 0.72f);
+			const float BaseZ  = bInner ? FMath::FRandRange(0.75f, 1.15f) : FMath::FRandRange(0.95f, 1.45f);
+			Flame->SetRelativeScale3D(FVector(BaseXY, BaseXY, BaseZ));
+			Flame->SetMaterial(0, bInner ? InnerFlameMat : OuterFlameMat);
+			Flame->SetupAttachment(RootScene);
+			Flame->RegisterComponent();
+			ActiveFireMeshes.Add(Flame);
+		}
+	}
+
+	// Bright flickering fire light illuminating the barn wall & grave
+	ActiveFireLight = NewObject<UPointLightComponent>(this, TEXT("GraveFireLight"));
+	ActiveFireLight->SetLightColor(FLinearColor(1.0f, 0.45f, 0.08f, 1.0f));
+	ActiveFireLight->SetIntensity(28000.0f);
+	ActiveFireLight->SetAttenuationRadius(1100.0f);
+	ActiveFireLight->SetCastShadows(false);
+	ActiveFireLight->SetRelativeLocation(FVector(0.0f, 0.0f, 45.0f));
+	ActiveFireLight->SetupAttachment(RootScene);
+	ActiveFireLight->RegisterComponent();
+
+	UE_LOG(LogGameJam_Shift_2026, Log, TEXT("[GRAVE] Ignited fire over %d bodies!"), DumpedBodies.Num());
+	return true;
+}
+
+void AFarmGraveActor::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+
+	if (!bIsBurning)
+	{
+		SetActorTickEnabled(false);
 		return;
 	}
 
-	// Place the body inside the 230 x 110 cm grave pit, stacking slightly as more bodies pile up
-	const float OffsetX = FMath::FRandRange(-28.0f, 28.0f);
-	const float OffsetY = FMath::FRandRange(-18.0f, 18.0f);
-	const float StackZ = 5.0f + FMath::Min(DumpedBodyCount, 6) * 10.0f;
+	constexpr float BurnDuration = 4.2f;
+	BurnElapsed += DeltaTime;
 
-	const FVector GraveDropWorld = GetActorTransform().TransformPosition(FVector(OffsetX, OffsetY, StackZ));
-	const float GraveYaw = GetActorRotation().Yaw + (FMath::RandBool() ? 0.0f : 180.0f) + FMath::FRandRange(-14.0f, 14.0f);
-
-	Body->DumpIntoGrave(GraveDropWorld, GraveYaw);
-	++DumpedBodyCount;
-
-	if (GEngine)
+	// Smooth ramp up (0..0.5s), roaring peak (0.5..3.2s), fade down (3.2..4.2s)
+	float IntensityAlpha = 1.0f;
+	if (BurnElapsed < 0.5f)
 	{
-		GEngine->AddOnScreenDebugMessage(
-			-1, 3.0f, FColor(220, 70, 60),
-			FString::Printf(TEXT("[GRAVE] Dumped body into the grave behind the barn (%d buried)"), DumpedBodyCount)
-		);
+		IntensityAlpha = FMath::Clamp(BurnElapsed / 0.5f, 0.05f, 1.0f);
 	}
+	else if (BurnElapsed > 3.2f)
+	{
+		IntensityAlpha = FMath::Clamp(1.0f - (BurnElapsed - 3.2f) / 1.0f, 0.0f, 1.0f);
+	}
+
+	// Animate flickering flame tongues
+	for (int32 i = 1; i < ActiveFireMeshes.Num(); ++i)
+	{
+		if (UStaticMeshComponent* Flame = ActiveFireMeshes[i])
+		{
+			const float Flicker = 0.80f + 0.35f * FMath::Sin(BurnElapsed * (11.0f + i * 1.7f) + i);
+			FVector S = Flame->GetRelativeScale3D();
+			S.Z = FMath::Max(0.05f, (0.85f + 0.35f * (i % 3)) * Flicker * IntensityAlpha);
+			Flame->SetRelativeScale3D(S);
+		}
+	}
+
+	if (ActiveFireLight)
+	{
+		const float LightFlicker = 0.78f + 0.28f * FMath::Sin(BurnElapsed * 19.0f);
+		ActiveFireLight->SetIntensity(28000.0f * LightFlicker * IntensityAlpha);
+	}
+
+	// Halfway through peak burn (2.8s), despawn all 6 burned bodies while the flames cover them!
+	if (BurnElapsed >= 2.8f && DumpedBodies.Num() > 0)
+	{
+		for (ADeadCivilianBody* Body : DumpedBodies)
+		{
+			if (IsValid(Body))
+			{
+				Body->Destroy();
+			}
+		}
+		DumpedBodies.Reset();
+		DumpedBodyCount = 0;
+		UE_LOG(LogGameJam_Shift_2026, Log, TEXT("[GRAVE] All 6 bodies burned and despawned — grave is now empty."));
+	}
+
+	if (BurnElapsed >= BurnDuration)
+	{
+		FinishBurningAndDespawnBodies();
+	}
+}
+
+void AFarmGraveActor::FinishBurningAndDespawnBodies()
+{
+	// Safety cleanup in case any bodies remain
+	for (ADeadCivilianBody* Body : DumpedBodies)
+	{
+		if (IsValid(Body))
+		{
+			Body->Destroy();
+		}
+	}
+	DumpedBodies.Reset();
+	DumpedBodyCount = 0;
+
+	for (UStaticMeshComponent* Flame : ActiveFireMeshes)
+	{
+		if (Flame)
+		{
+			Flame->DestroyComponent();
+		}
+	}
+	ActiveFireMeshes.Reset();
+
+	if (ActiveFireLight)
+	{
+		ActiveFireLight->DestroyComponent();
+		ActiveFireLight = nullptr;
+	}
+
+	bIsBurning = false;
+	BurnElapsed = 0.0f;
+	SetActorTickEnabled(false);
 }

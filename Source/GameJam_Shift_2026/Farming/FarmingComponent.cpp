@@ -115,7 +115,7 @@ void UFarmingComponent::UseActiveTool()
 		switch (ActiveTool)
 		{
 		case EFarmTool::None:        ToolLabel = TEXT("Hands / Seed Bag"); break;
-		case EFarmTool::Hoe:         ToolLabel = TEXT("Hoe"); break;
+		case EFarmTool::Lighter:     ToolLabel = TEXT("Lighter"); break;
 		case EFarmTool::WateringCan: ToolLabel = TEXT("Watering Can"); break;
 		case EFarmTool::Harvester:   ToolLabel = TEXT("Harvester"); break;
 		}
@@ -212,22 +212,9 @@ void UFarmingComponent::ExecuteToolOnPlot(AFarmPlotBase* Plot)
 		break;
 	}
 
-	case EFarmTool::Hoe:
+	case EFarmTool::Lighter:
 	{
-		if (Plot->TillPlot())
-		{
-			if (GEngine)
-			{
-				GEngine->AddOnScreenDebugMessage(-1, 2.5f, FColor::Cyan, TEXT(">>> [FARM] Tilled and prepared plot with Hoe!"));
-			}
-		}
-		else
-		{
-			if (GEngine)
-			{
-				GEngine->AddOnScreenDebugMessage(-1, 2.5f, FColor::Silver, TEXT("[FARM] Plot is already tilled and ready for planting."));
-			}
-		}
+		UE_LOG(LogGameJam_Shift_2026, Log, TEXT("[FARM] Lighter equipped — use on a full 6-body grave behind the barn to burn the bodies."));
 		break;
 	}
 
@@ -326,7 +313,7 @@ void UFarmingComponent::SetActiveTool(EFarmTool NewTool)
 	switch (ActiveTool)
 	{
 	case EFarmTool::None:        ToolLabel = TEXT("Hands / Seed Bag"); break;
-	case EFarmTool::Hoe:         ToolLabel = TEXT("Hoe (Till Soil)"); break;
+	case EFarmTool::Lighter:     ToolLabel = TEXT("Lighter"); break;
 	case EFarmTool::WateringCan: ToolLabel = TEXT("Watering Can"); break;
 	case EFarmTool::Harvester:   ToolLabel = TEXT("Harvester / Sickle"); break;
 	}

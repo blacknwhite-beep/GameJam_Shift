@@ -253,7 +253,7 @@ void UFarmingHUDWidget::NativeOnInitialized()
 		HotbarFrame->SetContent(ToolbeltRow);
 
 		const TCHAR* ToolKeys[4] = { TEXT("[1]"), TEXT("[2]"), TEXT("[3]"), TEXT("[4]") };
-		const TCHAR* ToolNames[4] = { TEXT("HANDS / SEED"), TEXT("TACTICAL HOE"), TEXT("WATERING CAN"), TEXT("HARVESTER") };
+		const TCHAR* ToolNames[4] = { TEXT("HANDS / SEED"), TEXT("LIGHTER"), TEXT("WATERING CAN"), TEXT("HARVESTER") };
 
 		ToolSlotBorders.Reset();
 		ToolSlotLabels.Reset();

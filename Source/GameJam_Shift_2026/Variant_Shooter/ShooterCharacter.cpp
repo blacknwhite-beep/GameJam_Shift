@@ -37,6 +37,7 @@
 #include "Engine/World.h"
 #include "Camera/CameraComponent.h"
 #include "Components/SpotLightComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "NiagaraFunctionLibrary.h"
@@ -650,6 +651,9 @@ void AShooterCharacter::Tick(float DeltaTime)
 	// Keep the Farm-only watering can attached/visible to match view, world and equipped tool
 	UpdateWateringCanVisibility();
 
+	// Keep the First-Person Lighter model + flickering flame visible when Lighter [2] is equipped in Farm
+	UpdateLighterViewmodel(DeltaTime);
+
 	// Advance the 3-second black curtain closing-eyes bed shift transition if active
 	UpdateBedEyeCloseCurtain(this, DeltaTime);
 
@@ -910,10 +914,15 @@ void AShooterCharacter::DoStartFiring()
 		return;
 	}
 
-	// In Farming dimension, route Left Click to grave body dump, plot placement, Barn Shop, or FarmingComponent!
+	// In Farming dimension, route Left Click to grave body dump, lighter grave burn, plot placement, Barn Shop, or FarmingComponent!
 	if (CurrentDimension == EGameDimension::Farming)
 	{
 		if (CarriedBody && TryDumpCarriedBodyInGrave())
+		{
+			return;
+		}
+
+		if (FarmingComponent && FarmingComponent->ActiveTool == EFarmTool::Lighter && TryBurnGraveBodies())
 		{
 			return;
 		}
@@ -1154,14 +1163,9 @@ void AShooterCharacter::DoStartFiring()
 					PlayFarmerOneShotAnim(ActionState.WateringAnim.Get(), 1.35f);
 					ActionState.TotalOneShotDuration = FarmerOneShotRemaining;
 				}
-				else if (Tool == EFarmTool::Hoe && FarmerAnim_WorkHoe)
+				else if (Tool == EFarmTool::Lighter)
 				{
-					ActionState.bIsPlanting = false;
-					ActionState.bIsHarvestAction = false;
-					ActionState.bIsWateringAction = false;
-					ActionState.bHasSmoothedCam = false;
-					PlayFarmerOneShotAnim(FarmerAnim_WorkHoe, 1.35f);
-					ActionState.TotalOneShotDuration = FarmerOneShotRemaining;
+					// Lighter is held in first-person for burning full 6-body graves
 				}
 			}
 		}
@@ -1626,9 +1630,161 @@ bool AShooterCharacter::TryDumpCarriedBodyInGrave()
 		return false;
 	}
 
-	TargetGrave->DumpBodyIntoGrave(CarriedBody);
-	CarriedBody = nullptr;
+	if (!TargetGrave->CanAcceptBody())
+	{
+		if (UGameInstance* GI = GetGameInstance())
+		{
+			if (UDimensionShiftSubsystem* Sub = GI->GetSubsystem<UDimensionShiftSubsystem>())
+			{
+				Sub->ShowCenterMessage(TEXT("The grave is full (6/6)! Equip the Lighter [2] to burn the bodies."), 2.5f, FLinearColor(1.0f, 0.55f, 0.20f, 1.0f));
+			}
+		}
+		return true;
+	}
+
+	if (TargetGrave->DumpBodyIntoGrave(CarriedBody))
+	{
+		CarriedBody = nullptr;
+	}
 	return true;
+}
+
+bool AShooterCharacter::TryBurnGraveBodies()
+{
+	UWorld* World = GetWorld();
+	UCameraComponent* Camera = GetFirstPersonCameraComponent();
+	if (!World || !Camera)
+	{
+		return false;
+	}
+
+	const FVector Start = Camera->GetComponentLocation();
+	const FVector End = Start + Camera->GetForwardVector() * 480.0f;
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(BurnGraveTrace), false, this);
+	AFarmGraveActor* TargetGrave = nullptr;
+	FHitResult Hit;
+	if (World->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params))
+	{
+		TargetGrave = Cast<AFarmGraveActor>(Hit.GetActor());
+	}
+	if (!TargetGrave)
+	{
+		FHitResult SweepHit;
+		if (World->SweepSingleByChannel(SweepHit, Start, End, FQuat::Identity, ECC_Visibility, FCollisionShape::MakeSphere(48.0f), Params))
+		{
+			TargetGrave = Cast<AFarmGraveActor>(SweepHit.GetActor());
+		}
+	}
+
+	if (!TargetGrave || FVector::Dist2D(GetActorLocation(), TargetGrave->GetActorLocation()) > 480.0f)
+	{
+		return false;
+	}
+
+	if (TargetGrave->IsFullForBurning())
+	{
+		return TargetGrave->BurnBodies();
+	}
+
+	if (!TargetGrave->IsBurning())
+	{
+		if (UGameInstance* GI = GetGameInstance())
+		{
+			if (UDimensionShiftSubsystem* Sub = GI->GetSubsystem<UDimensionShiftSubsystem>())
+			{
+				Sub->ShowCenterMessage(
+					FString::Printf(TEXT("Grave needs 6 bodies before burning (%d/6 buried)."), TargetGrave->DumpedBodyCount),
+					2.2f, FLinearColor(1.0f, 0.75f, 0.35f, 1.0f));
+			}
+		}
+	}
+	return true;
+}
+
+void AShooterCharacter::UpdateLighterViewmodel(float DeltaTime)
+{
+	UCameraComponent* Camera = GetFirstPersonCameraComponent();
+	const bool bShouldShow = (CurrentDimension == EGameDimension::Farming)
+		&& FarmingComponent
+		&& (FarmingComponent->ActiveTool == EFarmTool::Lighter)
+		&& !bIsThirdPersonView
+		&& !bIsSleepingInBed
+		&& !IsDead()
+		&& Camera != nullptr;
+
+	if (bShouldShow && !FirstPersonLighterMesh)
+	{
+		UStaticMesh* LighterAsset = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Dev_Blueprint/Tools/Lighter/SM_Lighter.SM_Lighter"));
+		if (LighterAsset)
+		{
+			FirstPersonLighterMesh = NewObject<UStaticMeshComponent>(this, TEXT("FirstPersonLighterMesh"));
+			FirstPersonLighterMesh->SetStaticMesh(LighterAsset);
+			FirstPersonLighterMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			FirstPersonLighterMesh->SetCastShadow(false);
+			FirstPersonLighterMesh->SetOnlyOwnerSee(true);
+			FirstPersonLighterMesh->SetupAttachment(Camera);
+			// SM_Lighter is 8.07 cm tall upright along +Z; scale 1.85x (~15 cm) on right-hand side of FP camera
+			FirstPersonLighterMesh->SetRelativeLocation(FVector(28.0f, 14.0f, -15.5f));
+			FirstPersonLighterMesh->SetRelativeRotation(FRotator(8.0f, -22.0f, -6.0f));
+			FirstPersonLighterMesh->SetRelativeScale3D(FVector(1.85f));
+			FirstPersonLighterMesh->RegisterComponent();
+
+			// Flickering lighter flame right above the lighter nozzle (Z = 8.4 local)
+			UStaticMesh* ConeMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cone.Cone"));
+			UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Dev_Blueprint/Crops/Materials/M_CropBase.M_CropBase"));
+			if (ConeMesh && BaseMat)
+			{
+				FirstPersonLighterFlame = NewObject<UStaticMeshComponent>(this, TEXT("FirstPersonLighterFlame"));
+				FirstPersonLighterFlame->SetStaticMesh(ConeMesh);
+				FirstPersonLighterFlame->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+				FirstPersonLighterFlame->SetCastShadow(false);
+				FirstPersonLighterFlame->SetOnlyOwnerSee(true);
+				FirstPersonLighterFlame->SetupAttachment(FirstPersonLighterMesh);
+				FirstPersonLighterFlame->SetRelativeLocation(FVector(0.0f, 0.25f, 8.9f));
+				FirstPersonLighterFlame->SetRelativeScale3D(FVector(0.011f, 0.011f, 0.026f));
+				if (UMaterialInstanceDynamic* FlameMID = UMaterialInstanceDynamic::Create(BaseMat, this))
+				{
+					FlameMID->SetVectorParameterValue(TEXT("Color"), FLinearColor(1.0f, 0.65f, 0.10f, 1.0f));
+					FlameMID->SetVectorParameterValue(TEXT("Emissive"), FLinearColor(8.0f, 3.8f, 0.4f, 1.0f));
+					FirstPersonLighterFlame->SetMaterial(0, FlameMID);
+				}
+				FirstPersonLighterFlame->RegisterComponent();
+			}
+
+			FirstPersonLighterLight = NewObject<UPointLightComponent>(this, TEXT("FirstPersonLighterLight"));
+			FirstPersonLighterLight->SetLightColor(FLinearColor(1.0f, 0.58f, 0.16f, 1.0f));
+			FirstPersonLighterLight->SetIntensity(1800.0f);
+			FirstPersonLighterLight->SetAttenuationRadius(260.0f);
+			FirstPersonLighterLight->SetCastShadows(false);
+			FirstPersonLighterLight->SetupAttachment(FirstPersonLighterMesh);
+			FirstPersonLighterLight->SetRelativeLocation(FVector(0.0f, 0.25f, 9.8f));
+			FirstPersonLighterLight->RegisterComponent();
+		}
+	}
+
+	if (FirstPersonLighterMesh)
+	{
+		FirstPersonLighterMesh->SetVisibility(bShouldShow, true);
+		if (bShouldShow && GetWorld())
+		{
+			const float T = GetWorld()->GetTimeSeconds();
+			const float Flicker = 0.88f + 0.22f * FMath::Sin(T * 23.0f) + 0.10f * FMath::Cos(T * 37.0f);
+			if (FirstPersonLighterFlame)
+			{
+				FirstPersonLighterFlame->SetRelativeScale3D(FVector(0.011f * Flicker, 0.011f * Flicker, 0.026f * Flicker));
+			}
+			if (FirstPersonLighterLight)
+			{
+				FirstPersonLighterLight->SetIntensity(1800.0f * Flicker);
+				FirstPersonLighterLight->SetVisibility(true);
+			}
+		}
+		else if (FirstPersonLighterLight)
+		{
+			FirstPersonLighterLight->SetVisibility(false);
+		}
+	}
 }
 
 void AShooterCharacter::DevAdvanceTimeInput()
@@ -2190,7 +2346,7 @@ void AShooterCharacter::SelectTool2()
 {
 	if (CurrentDimension == EGameDimension::Farming && FarmingComponent)
 	{
-		FarmingComponent->SetActiveTool(EFarmTool::Hoe);
+		FarmingComponent->SetActiveTool(EFarmTool::Lighter);
 	}
 	else if (CurrentDimension == EGameDimension::Combat)
 	{

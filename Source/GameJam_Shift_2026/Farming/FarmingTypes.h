@@ -12,7 +12,7 @@ UENUM(BlueprintType)
 enum class EFarmTool : uint8
 {
 	None         UMETA(DisplayName = "None / Hands"),
-	Hoe          UMETA(DisplayName = "Hoe"),
+	Lighter      UMETA(DisplayName = "Lighter"),
 	WateringCan  UMETA(DisplayName = "Watering Can"),
 	Harvester    UMETA(DisplayName = "Harvester")
 };

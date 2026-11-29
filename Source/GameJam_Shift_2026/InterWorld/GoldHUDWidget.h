@@ -34,6 +34,16 @@ protected:
 	void HandleGoldChanged(int32 NewGold, int32 Delta);
 
 	void RefreshClockDisplay();
+	void RefreshTaskList();
+
+	UPROPERTY(Transient)
+	TObjectPtr<UBorder> TaskListCardBorder;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> TaskListHeaderText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> TaskListBodyText;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> GoldAmountText;
@@ -62,4 +72,5 @@ protected:
 private:
 	float DeltaDisplayRemaining = 0.0f;
 	float NotificationTimeRemaining = 0.0f;
+	float TaskRefreshAccum = 0.0f;
 };
