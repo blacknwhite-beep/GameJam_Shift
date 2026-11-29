@@ -82,7 +82,7 @@ void UGoldHUDWidget::NativeOnInitialized()
 	// Corrupted heavy-outlined horror text for "Bury the bodies" / "Burn the bodies"
 	TaskListCreepyBodyText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("TaskListCreepyBodyText"));
 	TaskListCreepyBodyText->SetText(FText::GetEmpty());
-	TaskListCreepyBodyText->SetColorAndOpacity(FSlateColor(FLinearColor(0.95f, 0.92f, 0.94f, 1.0f)));
+	TaskListCreepyBodyText->SetColorAndOpacity(FSlateColor(FLinearColor(0.88f, 0.10f, 0.10f, 1.0f)));
 	{
 		FSlateFontInfo F = TaskListCreepyBodyText->GetFont();
 		F.Size = 17;
@@ -442,29 +442,29 @@ void UGoldHUDWidget::RefreshCrosshairPrompt()
 			if (LookedGrave->CanAcceptBody())
 			{
 				Prompt = TEXT("[Left Click] Dump Body in Grave  |  [Right Click] Drop");
-				TextColor = FLinearColor(1.0f, 0.55f, 0.45f, 1.0f);
+				TextColor = FLinearColor(0.92f, 0.16f, 0.16f, 1.0f);
 			}
 			else if (LookedGrave->IsFullForBurning())
 			{
 				Prompt = TEXT("Grave Full (6/6) — [Right Click] Drop Body & Equip Lighter [2] to Burn");
-				TextColor = FLinearColor(1.0f, 0.72f, 0.28f, 1.0f);
+				TextColor = FLinearColor(0.94f, 0.24f, 0.14f, 1.0f);
 			}
 			else
 			{
 				Prompt = TEXT("Grave is burning...  |  [Right Click] Drop Body");
-				TextColor = FLinearColor(1.0f, 0.65f, 0.25f, 1.0f);
+				TextColor = FLinearColor(0.95f, 0.28f, 0.14f, 1.0f);
 			}
 		}
 		else
 		{
 			Prompt = TEXT("Carrying Body — Bring to Red Grave Behind Barn  |  [Right Click] Drop");
-			TextColor = FLinearColor(1.0f, 0.82f, 0.78f, 1.0f);
+			TextColor = FLinearColor(0.92f, 0.20f, 0.20f, 1.0f);
 		}
 	}
 	else if (LookedBody && !LookedBody->IsCarried() && FVector::Dist(Shooter->GetActorLocation(), LookedBody->GetActorLocation()) <= 380.0f)
 	{
 		Prompt = TEXT("[Right Click] Carry Body");
-		TextColor = FLinearColor(1.0f, 0.88f, 0.55f, 1.0f);
+		TextColor = FLinearColor(0.92f, 0.18f, 0.18f, 1.0f);
 	}
 	else if (LookedGrave && FVector::Dist2D(Shooter->GetActorLocation(), LookedGrave->GetActorLocation()) <= 480.0f)
 	{
@@ -539,9 +539,9 @@ void UGoldHUDWidget::RefreshTaskList()
 	{
 		TaskListCardBorder->SetBrushColor(FLinearColor(0.11f, 0.035f, 0.04f, 0.86f));
 		TaskListHeaderText->SetText(FText::FromString(TEXT("TASKS")));
-		TaskListHeaderText->SetColorAndOpacity(FSlateColor(FLinearColor(1.0f, 0.45f, 0.38f, 1.0f)));
+		TaskListHeaderText->SetColorAndOpacity(FSlateColor(FLinearColor(0.90f, 0.12f, 0.12f, 1.0f)));
 		TaskListBodyText->SetText(FText::FromString(TEXT("- Survive and defend your crops")));
-		TaskListBodyText->SetColorAndOpacity(FSlateColor(FLinearColor(0.98f, 0.88f, 0.86f, 1.0f)));
+		TaskListBodyText->SetColorAndOpacity(FSlateColor(FLinearColor(0.94f, 0.28f, 0.24f, 1.0f)));
 		if (TaskListCreepyBodyText)
 		{
 			TaskListCreepyBodyText->SetVisibility(ESlateVisibility::Collapsed);
