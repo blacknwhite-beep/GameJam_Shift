@@ -35,6 +35,13 @@ protected:
 
 	void RefreshClockDisplay();
 	void RefreshTaskList();
+	void RefreshCrosshairPrompt();
+
+	UPROPERTY(Transient)
+	TObjectPtr<UBorder> CrosshairPromptBorder;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> CrosshairPromptText;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UBorder> TaskListCardBorder;
@@ -73,4 +80,5 @@ private:
 	float DeltaDisplayRemaining = 0.0f;
 	float NotificationTimeRemaining = 0.0f;
 	float TaskRefreshAccum = 0.0f;
+	float PromptRefreshAccum = 0.0f;
 };

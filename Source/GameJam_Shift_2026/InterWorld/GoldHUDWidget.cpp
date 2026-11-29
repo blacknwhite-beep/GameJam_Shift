@@ -5,6 +5,11 @@
 #include "Farming/FarmPlotBase.h"
 #include "Farming/FarmGraveActor.h"
 #include "Farming/DeadCivilianBody.h"
+#include "Farming/FarmBedActor.h"
+#include "Farming/BarnShopActor.h"
+#include "Farming/FarmingComponent.h"
+#include "Variant_Shooter/ShooterCharacter.h"
+#include "Camera/CameraComponent.h"
 #include "EngineUtils.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -197,6 +202,33 @@ void UGoldHUDWidget::NativeOnInitialized()
 	CenterNotificationText->SetShadowOffset(FVector2D(2.0f, 2.0f));
 	CenterNotificationText->SetShadowColorAndOpacity(FLinearColor(0.0f, 0.0f, 0.0f, 0.85f));
 	CenterNotificationBorder->SetContent(CenterNotificationText);
+
+	// =========================================================================
+	// 4. UNDER-CROSSHAIR CONTEXTUAL ACTION PROMPT (Body Carry, Grave Dump/Burn, Bed, Shop)
+	// =========================================================================
+	CrosshairPromptBorder = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("CrosshairPromptBorder"));
+	CrosshairPromptBorder->SetBrushColor(FLinearColor(0.03f, 0.04f, 0.05f, 0.84f));
+	CrosshairPromptBorder->SetPadding(FMargin(14.0f, 6.0f));
+	CrosshairPromptBorder->SetVisibility(ESlateVisibility::Collapsed);
+	if (UCanvasPanelSlot* PromptSlot = RootCanvas->AddChildToCanvas(CrosshairPromptBorder))
+	{
+		PromptSlot->SetAnchors(FAnchors(0.5f, 0.5f));
+		PromptSlot->SetAlignment(FVector2D(0.5f, 0.0f));
+		PromptSlot->SetPosition(FVector2D(0.0f, 44.0f));
+		PromptSlot->SetAutoSize(true);
+	}
+
+	CrosshairPromptText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("CrosshairPromptText"));
+	{
+		FSlateFontInfo F = CrosshairPromptText->GetFont();
+		F.Size = 12;
+		CrosshairPromptText->SetFont(F);
+	}
+	CrosshairPromptText->SetJustification(ETextJustify::Center);
+	CrosshairPromptText->SetColorAndOpacity(FSlateColor(FLinearColor(0.96f, 0.94f, 0.86f, 1.0f)));
+	CrosshairPromptText->SetShadowOffset(FVector2D(1.0f, 1.0f));
+	CrosshairPromptText->SetShadowColorAndOpacity(FLinearColor(0.0f, 0.0f, 0.0f, 0.85f));
+	CrosshairPromptBorder->SetContent(CrosshairPromptText);
 }
 
 void UGoldHUDWidget::ShowCenterNotification(const FString& Message, float DurationSeconds, FLinearColor TextColor)
@@ -287,6 +319,145 @@ void UGoldHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	{
 		TaskRefreshAccum = 0.0f;
 		RefreshTaskList();
+	}
+
+	PromptRefreshAccum += InDeltaTime;
+	if (PromptRefreshAccum >= 0.08f)
+	{
+		PromptRefreshAccum = 0.0f;
+		RefreshCrosshairPrompt();
+	}
+}
+
+void UGoldHUDWidget::RefreshCrosshairPrompt()
+{
+	if (!CrosshairPromptBorder || !CrosshairPromptText)
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	UDimensionShiftSubsystem* Sub = (World && World->GetGameInstance())
+		? World->GetGameInstance()->GetSubsystem<UDimensionShiftSubsystem>()
+		: nullptr;
+	AShooterCharacter* Shooter = Cast<AShooterCharacter>(GetOwningPlayerPawn());
+
+	if (!Sub || Sub->bIsStartMenuActive || !Shooter || Sub->GetCurrentDimension() != EGameDimension::Farming || Shooter->IsSleepingInBed())
+	{
+		CrosshairPromptBorder->SetVisibility(ESlateVisibility::Collapsed);
+		return;
+	}
+
+	UCameraComponent* Camera = Shooter->GetFirstPersonCameraComponent();
+	if (!Camera)
+	{
+		CrosshairPromptBorder->SetVisibility(ESlateVisibility::Collapsed);
+		return;
+	}
+
+	const FVector Start = Camera->GetComponentLocation();
+	const FVector End = Start + Camera->GetForwardVector() * 440.0f;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(CrosshairPromptTrace), false, Shooter);
+	if (Shooter->CarriedBody)
+	{
+		Params.AddIgnoredActor(Shooter->CarriedBody);
+	}
+
+	AActor* HitActor = nullptr;
+	FHitResult Hit;
+	if (World->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params))
+	{
+		HitActor = Hit.GetActor();
+	}
+	if (!HitActor)
+	{
+		FHitResult SweepHit;
+		if (World->SweepSingleByChannel(SweepHit, Start, End, FQuat::Identity, ECC_Visibility, FCollisionShape::MakeSphere(34.0f), Params))
+		{
+			HitActor = SweepHit.GetActor();
+		}
+	}
+
+	FString Prompt;
+	FLinearColor TextColor(0.96f, 0.94f, 0.86f, 1.0f);
+
+	const AFarmGraveActor* LookedGrave = Cast<AFarmGraveActor>(HitActor);
+	const ADeadCivilianBody* LookedBody = Cast<ADeadCivilianBody>(HitActor);
+	const AFarmBedActor* LookedBed = Cast<AFarmBedActor>(HitActor);
+	const ABarnShopActor* LookedShop = Cast<ABarnShopActor>(HitActor);
+
+	if (Shooter->CarriedBody)
+	{
+		if (LookedGrave && FVector::Dist2D(Shooter->GetActorLocation(), LookedGrave->GetActorLocation()) <= 480.0f)
+		{
+			if (LookedGrave->CanAcceptBody())
+			{
+				Prompt = TEXT("[Left Click] Dump Body in Grave  |  [Right Click] Drop");
+				TextColor = FLinearColor(1.0f, 0.55f, 0.45f, 1.0f);
+			}
+			else if (LookedGrave->IsFullForBurning())
+			{
+				Prompt = TEXT("Grave Full (6/6) — [Right Click] Drop Body & Equip Lighter [2] to Burn");
+				TextColor = FLinearColor(1.0f, 0.72f, 0.28f, 1.0f);
+			}
+			else
+			{
+				Prompt = TEXT("Grave is burning...  |  [Right Click] Drop Body");
+				TextColor = FLinearColor(1.0f, 0.65f, 0.25f, 1.0f);
+			}
+		}
+		else
+		{
+			Prompt = TEXT("Carrying Body — Bring to Red Grave Behind Barn  |  [Right Click] Drop");
+			TextColor = FLinearColor(1.0f, 0.82f, 0.78f, 1.0f);
+		}
+	}
+	else if (LookedBody && !LookedBody->IsCarried() && FVector::Dist(Shooter->GetActorLocation(), LookedBody->GetActorLocation()) <= 380.0f)
+	{
+		Prompt = TEXT("[Right Click] Carry Body");
+		TextColor = FLinearColor(1.0f, 0.88f, 0.55f, 1.0f);
+	}
+	else if (LookedGrave && FVector::Dist2D(Shooter->GetActorLocation(), LookedGrave->GetActorLocation()) <= 480.0f)
+	{
+		const bool bHoldingLighter = Shooter->GetFarmingComponent() && (Shooter->GetFarmingComponent()->GetActiveTool() == EFarmTool::Lighter);
+		if (LookedGrave->IsBurning())
+		{
+			Prompt = TEXT("Burning Bodies...");
+			TextColor = FLinearColor(1.0f, 0.55f, 0.18f, 1.0f);
+		}
+		else if (LookedGrave->IsFullForBurning())
+		{
+			Prompt = bHoldingLighter
+				? TEXT("[Left Click] Burn Bodies in Grave")
+				: TEXT("Grave Full (6/6) — Press [2] for Lighter to Burn");
+			TextColor = FLinearColor(1.0f, 0.62f, 0.22f, 1.0f);
+		}
+		else
+		{
+			Prompt = FString::Printf(TEXT("Grave (%d/6 Bodies) — Carry a body here & Left Click to dump"), LookedGrave->DumpedBodyCount);
+			TextColor = FLinearColor(0.86f, 0.88f, 0.90f, 1.0f);
+		}
+	}
+	else if (LookedBed && FVector::Dist(Shooter->GetActorLocation(), LookedBed->GetActorLocation()) <= 360.0f)
+	{
+		Prompt = TEXT("[E] Lie in Bed");
+		TextColor = FLinearColor(0.75f, 0.92f, 1.0f, 1.0f);
+	}
+	else if (LookedShop && FVector::Dist(Shooter->GetActorLocation(), LookedShop->GetActorLocation()) <= 420.0f)
+	{
+		Prompt = TEXT("[Left Click] or [B] Open Barn Shop");
+		TextColor = FLinearColor(1.0f, 0.88f, 0.45f, 1.0f);
+	}
+
+	if (Prompt.IsEmpty())
+	{
+		CrosshairPromptBorder->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	else
+	{
+		CrosshairPromptText->SetText(FText::FromString(Prompt));
+		CrosshairPromptText->SetColorAndOpacity(FSlateColor(TextColor));
+		CrosshairPromptBorder->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	}
 }
 

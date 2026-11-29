@@ -129,29 +129,8 @@ def build_civilian(variant_name, shirt_rgb, pants_rgb, shoes_rgb, is_shorts=Fals
 
     IDX_SKIN, IDX_HAIR, IDX_EYEW, IDX_EYEP, IDX_LIPS, IDX_SHIRT, IDX_PANTS, IDX_SHOES = range(8)
 
-    # First, flatten the raised green overall strap vertices slightly inward in Y so they sit flush with the shirt
-    # Identify vertices belonging exclusively to the green strap faces (Z > 1.19, |X| in [0.045..0.098], green RGB)
-    strap_verts = set()
-    non_strap_verts = set()
-    for poly in mesh.polygons:
-        u = sum(uv_layer.data[li].uv.x for li in poly.loop_indices) / len(poly.loop_indices)
-        v = sum(uv_layer.data[li].uv.y for li in poly.loop_indices) / len(poly.loop_indices)
-        r, g, b = sample_rgb(u, v)
-        c = mw @ poly.center
-        is_green = (g > r + 20 and g > b + 5)
-        if is_green and c.z > 1.195 and 0.042 <= abs(c.x) <= 0.102:
-            for vi in poly.vertices:
-                strap_verts.add(vi)
-        else:
-            for vi in poly.vertices:
-                non_strap_verts.add(vi)
-
-    # Pull strap-only verts slightly inward toward Y=0 (by 12%) so the strap ridge disappears into the shirt
-    for vi in strap_verts:
-        if vi not in non_strap_verts:
-            wco = mw @ mesh.vertices[vi].co
-            wco.y *= 0.86
-            mesh.vertices[vi].co = mw_inv @ wco
+    # Keep all original torso vertices untouched so the chest remains 100% smooth and watertight
+    # (no inward Y push that creates dark trenches/inverted faces across the shirt!).
 
     # Assign clean civilian material indices per face
     for poly in mesh.polygons:

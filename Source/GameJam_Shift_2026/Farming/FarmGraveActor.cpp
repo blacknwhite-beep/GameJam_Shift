@@ -124,6 +124,49 @@ void AFarmGraveActor::BuildGraveVisuals()
 		AddPart(CylinderMesh, FVector(75.0f, -162.0f, 70.0f), FVector(0.045f, 0.045f, 1.18f), FRotator(14.0f, 22.0f, -8.0f), WoodMat, false);
 		AddPart(CubeMesh,     FVector(65.0f, -159.0f, 26.0f), FVector(0.24f,  0.04f,  0.30f), FRotator(14.0f, 22.0f, -8.0f), MetalMat, false);
 	}
+
+	// 6. Red see-through-walls highlight (DisableDepthTest=True material) shown while carrying a body!
+	UMaterialInterface* RedBeaconMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Dev_Blueprint/Maps/Farm_Environment/M_GraveBeaconRed.M_GraveBeaconRed"));
+	if (RedBeaconMat)
+	{
+		auto AddHighlight = [&](UStaticMesh* Mesh, const FVector& Loc, const FVector& Scale)
+		{
+			if (!Mesh)
+			{
+				return;
+			}
+			UStaticMeshComponent* Comp = NewObject<UStaticMeshComponent>(this);
+			Comp->SetStaticMesh(Mesh);
+			Comp->SetRelativeLocation(Loc);
+			Comp->SetRelativeScale3D(Scale);
+			Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Comp->SetCastShadow(false);
+			Comp->SetMaterial(0, RedBeaconMat);
+			Comp->SetVisibility(false);
+			Comp->SetupAttachment(RootScene);
+			Comp->RegisterComponent();
+			CarryHighlightMeshes.Add(Comp);
+		};
+
+		// Glowing red rectangular grave outline around the 260 x 150 cm opening + vertical marker beam
+		AddHighlight(CubeMesh, FVector(0.0f,  78.0f, 14.0f), FVector(2.74f, 0.10f, 0.18f));
+		AddHighlight(CubeMesh, FVector(0.0f, -78.0f, 14.0f), FVector(2.74f, 0.10f, 0.18f));
+		AddHighlight(CubeMesh, FVector( 133.0f, 0.0f, 14.0f), FVector(0.10f, 1.66f, 0.18f));
+		AddHighlight(CubeMesh, FVector(-133.0f, 0.0f, 14.0f), FVector(0.10f, 1.66f, 0.18f));
+		// Translucent red beacon glow box filling the grave & rising slightly so it's unmistakable through the Barn
+		AddHighlight(CubeMesh, FVector(0.0f, 0.0f, 65.0f), FVector(2.55f, 1.45f, 1.35f));
+	}
+}
+
+void AFarmGraveActor::SetCarryHighlightVisible(bool bVisible)
+{
+	for (UStaticMeshComponent* Comp : CarryHighlightMeshes)
+	{
+		if (Comp)
+		{
+			Comp->SetVisibility(bVisible);
+		}
+	}
 }
 
 bool AFarmGraveActor::DumpBodyIntoGrave(ADeadCivilianBody* Body)

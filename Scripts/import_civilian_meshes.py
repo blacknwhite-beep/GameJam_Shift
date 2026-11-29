@@ -26,7 +26,7 @@ def import_skm(fbx_filename, asset_name):
     opts.skeleton = skeleton
     opts.mesh_type_to_import = unreal.FBXImportType.FBXIT_SKELETAL_MESH
     opts.skeletal_mesh_import_data.set_editor_property("import_content_type", unreal.FBXImportContentType.FBXICT_ALL)
-    opts.skeletal_mesh_import_data.set_editor_property("use_t0_as_ref_pose", True)
+    opts.skeletal_mesh_import_data.set_editor_property("use_t0_as_ref_pose", False)
     opts.skeletal_mesh_import_data.set_editor_property("update_skeleton_reference_pose", False)
 
     task = unreal.AssetImportTask()

@@ -1548,10 +1548,16 @@ bool AShooterCharacter::TryPickupOrDropDeadBody()
 	TargetBody->PickUpToShoulder(Camera);
 	CarriedBody = TargetBody;
 
-	if (GEngine)
+	// Highlight the grave behind the barn in glowing see-through-walls red while carrying a body!
+	for (TActorIterator<AFarmGraveActor> It(World); It; ++It)
 	{
-		GEngine->AddOnScreenDebugMessage(-1, 2.5f, FColor::Silver, TEXT("[BODY] Picked up body onto left shoulder — Right Click to drop"));
+		if (IsValid(*It))
+		{
+			It->SetCarryHighlightVisible(true);
+		}
 	}
+
+	UE_LOG(LogGameJam_Shift_2026, Log, TEXT("[BODY] Picked up body onto left shoulder — red grave highlight enabled."));
 	return true;
 }
 
@@ -1573,15 +1579,17 @@ void AShooterCharacter::DropCarriedBody()
 		{
 			DropLoc = GroundHit.ImpactPoint;
 		}
+		for (TActorIterator<AFarmGraveActor> It(World); It; ++It)
+		{
+			if (IsValid(*It))
+			{
+				It->SetCarryHighlightVisible(false);
+			}
+		}
 	}
 
 	CarriedBody->DropToGround(DropLoc, GetActorRotation().Yaw);
 	CarriedBody = nullptr;
-
-	if (GEngine)
-	{
-		GEngine->AddOnScreenDebugMessage(-1, 2.0f, FColor::Silver, TEXT("[BODY] Dropped body on the ground"));
-	}
 }
 
 bool AShooterCharacter::TryDumpCarriedBodyInGrave()
@@ -1645,6 +1653,7 @@ bool AShooterCharacter::TryDumpCarriedBodyInGrave()
 	if (TargetGrave->DumpBodyIntoGrave(CarriedBody))
 	{
 		CarriedBody = nullptr;
+		TargetGrave->SetCarryHighlightVisible(false);
 	}
 	return true;
 }

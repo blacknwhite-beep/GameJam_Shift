@@ -85,10 +85,8 @@ void ADeadCivilianBody::ApplyLyingPose(int32 PoseIdx)
 		return;
 	}
 
-	// Use clean, undistorted idle animations laid into 5 distinct dead lying orientations
-	// (avoids bind-pose stretching on FBX-reimported civilian meshes)
-	const TCHAR* AnimPath = TEXT("/Game/3D_LOW_POLY_FarmerPack/Animations/Farmer/anim_Farmer_idle_basic.anim_Farmer_idle_basic");
-	float NormalizedTime = 0.25f;
+	// Keep BodyMesh in its clean, undistorted reference pose (no animation playback that can
+	// distort FBX bind-pose matrices on the shirt/shoulders) and vary 5 dead lying orientations!
 	FVector MeshRelLoc(0.0f, 0.0f, 14.0f);
 	FRotator MeshRelRot(0.0f, 0.0f, 0.0f);
 
@@ -96,32 +94,24 @@ void ADeadCivilianBody::ApplyLyingPose(int32 PoseIdx)
 	{
 	case 0:
 		// Flat on back looking up
-		AnimPath = TEXT("/Game/3D_LOW_POLY_FarmerPack/Animations/Farmer/anim_Farmer_idle_basic.anim_Farmer_idle_basic");
-		NormalizedTime = 0.15f;
 		MeshRelLoc = FVector(75.0f, 0.0f, 14.0f);
 		MeshRelRot = FRotator(88.0f, 0.0f, 0.0f);
 		break;
 
 	case 1:
 		// Face-down slumped on the dirt
-		AnimPath = TEXT("/Game/3D_LOW_POLY_FarmerPack/Animations/Farmer/anim_Farmer_idle_basic.anim_Farmer_idle_basic");
-		NormalizedTime = 0.45f;
 		MeshRelLoc = FVector(-75.0f, 0.0f, 14.0f);
 		MeshRelRot = FRotator(-88.0f, 0.0f, 0.0f);
 		break;
 
 	case 2:
 		// Flat on back angled slightly
-		AnimPath = TEXT("/Game/3D_LOW_POLY_FarmerPack/Animations/Farmer/anim_Farmer_idle_basic_02.anim_Farmer_idle_basic_02");
-		NormalizedTime = 0.50f;
 		MeshRelLoc = FVector(72.0f, 6.0f, 14.0f);
 		MeshRelRot = FRotator(86.0f, 12.0f, 8.0f);
 		break;
 
 	case 3:
 		// Lying on left side
-		AnimPath = TEXT("/Game/3D_LOW_POLY_FarmerPack/Animations/Farmer/anim_Farmer_idle_basic_02.anim_Farmer_idle_basic_02");
-		NormalizedTime = 0.20f;
 		MeshRelLoc = FVector(0.0f, -72.0f, 16.0f);
 		MeshRelRot = FRotator(6.0f, 0.0f, 88.0f);
 		break;
@@ -129,8 +119,6 @@ void ADeadCivilianBody::ApplyLyingPose(int32 PoseIdx)
 	case 4:
 	default:
 		// Lying on right side
-		AnimPath = TEXT("/Game/3D_LOW_POLY_FarmerPack/Animations/Farmer/anim_Farmer_idle_basic.anim_Farmer_idle_basic");
-		NormalizedTime = 0.70f;
 		MeshRelLoc = FVector(0.0f, 72.0f, 16.0f);
 		MeshRelRot = FRotator(-6.0f, 0.0f, -88.0f);
 		break;
@@ -139,18 +127,8 @@ void ADeadCivilianBody::ApplyLyingPose(int32 PoseIdx)
 	BodyMesh->SetRelativeLocation(MeshRelLoc);
 	BodyMesh->SetRelativeRotation(MeshRelRot);
 	BodyMesh->SetRelativeScale3D(FVector(1.0f));
-
-	if (UAnimSequence* PoseAnim = LoadObject<UAnimSequence>(nullptr, AnimPath))
-	{
-		BodyMesh->SetAnimationMode(EAnimationMode::AnimationSingleNode);
-		BodyMesh->SetAnimation(PoseAnim);
-		const float PlayLen = PoseAnim->GetPlayLength();
-		BodyMesh->SetPosition(FMath::Clamp(PlayLen * NormalizedTime, 0.0f, PlayLen), false);
-		BodyMesh->SetPlayRate(0.0f);
-		BodyMesh->Play(false);
-		BodyMesh->TickAnimation(0.0f, false);
-		BodyMesh->RefreshBoneTransforms();
-	}
+	BodyMesh->Stop();
+	BodyMesh->RefreshBoneTransforms();
 }
 
 void ADeadCivilianBody::ApplyRandomDismemberment()
@@ -413,17 +391,9 @@ void ADeadCivilianBody::PickUpToShoulder(USceneComponent* CameraComponent)
 		PickupBounds->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	}
 
-	// Clean undistorted limp pose while slung over the player's left shoulder
-	if (UAnimSequence* SlumpAnim = LoadObject<UAnimSequence>(nullptr, TEXT("/Game/3D_LOW_POLY_FarmerPack/Animations/Farmer/anim_Farmer_idle_basic.anim_Farmer_idle_basic")))
-	{
-		BodyMesh->SetAnimationMode(EAnimationMode::AnimationSingleNode);
-		BodyMesh->SetAnimation(SlumpAnim);
-		BodyMesh->SetPosition(SlumpAnim->GetPlayLength() * 0.25f, false);
-		BodyMesh->SetPlayRate(0.0f);
-		BodyMesh->Play(false);
-		BodyMesh->TickAnimation(0.0f, false);
-		BodyMesh->RefreshBoneTransforms();
-	}
+	// Keep clean undistorted reference pose while slung over the player's left shoulder
+	BodyMesh->Stop();
+	BodyMesh->RefreshBoneTransforms();
 
 	BodyMesh->SetCastShadow(false);
 

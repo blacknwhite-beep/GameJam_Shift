@@ -45,6 +45,9 @@ public:
 	/** Ignites a roaring fire over all 6 bodies in the grave, then despawns them. Returns true if started. */
 	bool BurnBodies();
 
+	/** Shows/hides the glowing red see-through-walls grave highlight while the player carries a body. */
+	void SetCarryHighlightVisible(bool bVisible);
+
 	/** Number of bodies currently inside this grave (0..6). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Grave")
 	int32 DumpedBodyCount = 0;
@@ -70,6 +73,10 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UPointLightComponent> ActiveFireLight;
+
+	/** Red see-through-walls highlight frame + beacon shown only while the player is carrying a body. */
+	UPROPERTY()
+	TArray<TObjectPtr<UStaticMeshComponent>> CarryHighlightMeshes;
 
 	bool bIsBurning = false;
 	float BurnElapsed = 0.0f;
