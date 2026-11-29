@@ -53,6 +53,12 @@ protected:
 	TObjectPtr<UTextBlock> TaskListBodyText;
 
 	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> TaskListCreepyBodyText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> TaskListSleepText;
+
+	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> GoldAmountText;
 
 	UPROPERTY(Transient)
@@ -81,4 +87,5 @@ private:
 	float NotificationTimeRemaining = 0.0f;
 	float TaskRefreshAccum = 0.0f;
 	float PromptRefreshAccum = 0.0f;
+	float CreepyJitterAccum = 0.0f;
 };

@@ -44,7 +44,7 @@ void UGoldHUDWidget::NativeOnInitialized()
 	// =========================================================================
 	TaskListCardBorder = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("TaskListCardBorder"));
 	TaskListCardBorder->SetBrushColor(FLinearColor(0.04f, 0.06f, 0.08f, 0.86f));
-	TaskListCardBorder->SetPadding(FMargin(16.0f, 12.0f));
+	TaskListCardBorder->SetPadding(FMargin(22.0f, 16.0f));
 	if (UCanvasPanelSlot* TaskSlot = RootCanvas->AddChildToCanvas(TaskListCardBorder))
 	{
 		TaskSlot->SetAnchors(FAnchors(0.0f, 0.0f));
@@ -61,12 +61,12 @@ void UGoldHUDWidget::NativeOnInitialized()
 	TaskListHeaderText->SetColorAndOpacity(FSlateColor(FLinearColor(0.95f, 0.82f, 0.42f, 1.0f)));
 	{
 		FSlateFontInfo F = TaskListHeaderText->GetFont();
-		F.Size = 13;
+		F.Size = 17;
 		TaskListHeaderText->SetFont(F);
 	}
 	if (UVerticalBoxSlot* HSlot = TaskVBox->AddChildToVerticalBox(TaskListHeaderText))
 	{
-		HSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 6.0f));
+		HSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 8.0f));
 	}
 
 	TaskListBodyText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("TaskListBodyText"));
@@ -74,10 +74,46 @@ void UGoldHUDWidget::NativeOnInitialized()
 	TaskListBodyText->SetColorAndOpacity(FSlateColor(FLinearColor(0.92f, 0.94f, 0.96f, 1.0f)));
 	{
 		FSlateFontInfo F = TaskListBodyText->GetFont();
-		F.Size = 12;
+		F.Size = 15;
 		TaskListBodyText->SetFont(F);
 	}
 	TaskVBox->AddChildToVerticalBox(TaskListBodyText);
+
+	// Corrupted heavy-outlined horror text for "Bury the bodies" / "Burn the bodies"
+	TaskListCreepyBodyText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("TaskListCreepyBodyText"));
+	TaskListCreepyBodyText->SetText(FText::GetEmpty());
+	TaskListCreepyBodyText->SetColorAndOpacity(FSlateColor(FLinearColor(0.95f, 0.92f, 0.94f, 1.0f)));
+	{
+		FSlateFontInfo F = TaskListCreepyBodyText->GetFont();
+		F.Size = 17;
+		F.TypefaceFontName = FName(TEXT("Bold"));
+		F.LetterSpacing = 35;
+		F.OutlineSettings.OutlineSize = 5;
+		F.OutlineSettings.OutlineColor = FLinearColor(0.01f, 0.0f, 0.01f, 1.0f);
+		F.OutlineSettings.bApplyOutlineToDropShadows = true;
+		TaskListCreepyBodyText->SetFont(F);
+	}
+	TaskListCreepyBodyText->SetShadowOffset(FVector2D(2.0f, 2.0f));
+	TaskListCreepyBodyText->SetShadowColorAndOpacity(FLinearColor(0.0f, 0.0f, 0.0f, 0.95f));
+	TaskListCreepyBodyText->SetVisibility(ESlateVisibility::Collapsed);
+	if (UVerticalBoxSlot* CSlot = TaskVBox->AddChildToVerticalBox(TaskListCreepyBodyText))
+	{
+		CSlot->SetPadding(FMargin(0.0f, 5.0f, 0.0f, 3.0f));
+	}
+
+	TaskListSleepText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("TaskListSleepText"));
+	TaskListSleepText->SetText(FText::FromString(TEXT("[ ] Go to sleep")));
+	TaskListSleepText->SetColorAndOpacity(FSlateColor(FLinearColor(0.93f, 0.95f, 0.94f, 1.0f)));
+	{
+		FSlateFontInfo F = TaskListSleepText->GetFont();
+		F.Size = 15;
+		TaskListSleepText->SetFont(F);
+	}
+	TaskListSleepText->SetVisibility(ESlateVisibility::Collapsed);
+	if (UVerticalBoxSlot* SSlot = TaskVBox->AddChildToVerticalBox(TaskListSleepText))
+	{
+		SSlot->SetPadding(FMargin(0.0f, 3.0f, 0.0f, 0.0f));
+	}
 
 	// =========================================================================
 	// 1. TOP-RIGHT: GOLD BALANCE BADGE
@@ -327,6 +363,19 @@ void UGoldHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 		PromptRefreshAccum = 0.0f;
 		RefreshCrosshairPrompt();
 	}
+
+	// Subtle uneasy micro-tremor on the corrupted body/burn task line
+	if (TaskListCreepyBodyText && TaskListCreepyBodyText->GetVisibility() != ESlateVisibility::Collapsed)
+	{
+		CreepyJitterAccum += InDeltaTime;
+		if (CreepyJitterAccum >= 0.075f)
+		{
+			CreepyJitterAccum = 0.0f;
+			const float Jx = FMath::FRandRange(-0.9f, 0.9f);
+			const float Jy = FMath::FRandRange(-0.7f, 0.7f);
+			TaskListCreepyBodyText->SetRenderTranslation(FVector2D(Jx, Jy));
+		}
+	}
 }
 
 void UGoldHUDWidget::RefreshCrosshairPrompt()
@@ -493,6 +542,14 @@ void UGoldHUDWidget::RefreshTaskList()
 		TaskListHeaderText->SetColorAndOpacity(FSlateColor(FLinearColor(1.0f, 0.45f, 0.38f, 1.0f)));
 		TaskListBodyText->SetText(FText::FromString(TEXT("- Survive and defend your crops")));
 		TaskListBodyText->SetColorAndOpacity(FSlateColor(FLinearColor(0.98f, 0.88f, 0.86f, 1.0f)));
+		if (TaskListCreepyBodyText)
+		{
+			TaskListCreepyBodyText->SetVisibility(ESlateVisibility::Collapsed);
+		}
+		if (TaskListSleepText)
+		{
+			TaskListSleepText->SetVisibility(ESlateVisibility::Collapsed);
+		}
 		return;
 	}
 
@@ -519,59 +576,72 @@ void UGoldHUDWidget::RefreshTaskList()
 		}
 	}
 
-	TArray<FString> Lines;
-	Lines.Add(bAnyPlanted ? TEXT("[x] Plant your crops") : TEXT("[ ] Plant your crops"));
-	Lines.Add(bAnyWatered ? TEXT("[x] Water your crops") : TEXT("[ ] Water your crops"));
+	TArray<FString> NormalLines;
+	NormalLines.Add(bAnyPlanted ? TEXT("[x] Plant your crops") : TEXT("[ ] Plant your crops"));
+	NormalLines.Add(bAnyWatered ? TEXT("[x] Water your crops") : TEXT("[ ] Water your crops"));
 
-	// From the 2nd night / day onward (CurrentDay >= 2): include body burial & burning tasks
-	if (Sub->CurrentDay >= 2)
+	TaskListBodyText->SetText(FText::FromString(FString::Join(NormalLines, TEXT("\n"))));
+	TaskListBodyText->SetColorAndOpacity(FSlateColor(FLinearColor(0.93f, 0.95f, 0.94f, 1.0f)));
+
+	// From the 2nd night / day onward (CurrentDay >= 2): show body burial / burning in corrupted horror text
+	if (TaskListCreepyBodyText)
 	{
-		AFarmGraveActor* Grave = nullptr;
-		for (TActorIterator<AFarmGraveActor> It(World); It; ++It)
+		if (Sub->CurrentDay >= 2)
 		{
-			if (IsValid(*It))
+			AFarmGraveActor* Grave = nullptr;
+			for (TActorIterator<AFarmGraveActor> It(World); It; ++It)
 			{
-				Grave = *It;
-				break;
+				if (IsValid(*It))
+				{
+					Grave = *It;
+					break;
+				}
 			}
-		}
 
-		int32 UnburiedBodies = 0;
-		for (TActorIterator<ADeadCivilianBody> It(World); It; ++It)
-		{
-			ADeadCivilianBody* Body = *It;
-			if (IsValid(Body) && Body->GetActorLocation().Z < -10000.0f && Body->GetActorLocation().Z > -20040.0f)
+			int32 UnburiedBodies = 0;
+			for (TActorIterator<ADeadCivilianBody> It(World); It; ++It)
 			{
-				++UnburiedBodies;
+				ADeadCivilianBody* Body = *It;
+				if (IsValid(Body) && Body->GetActorLocation().Z < -10000.0f && Body->GetActorLocation().Z > -20040.0f)
+				{
+					++UnburiedBodies;
+				}
 			}
-		}
 
-		if (Grave && Grave->IsFullForBurning())
-		{
-			Lines.Add(TEXT("[ ] Burn the bodies (Equip Lighter [2])"));
-		}
-		else if (Grave && Grave->IsBurning())
-		{
-			Lines.Add(TEXT("[...] Burning the bodies..."));
-		}
-		else if (UnburiedBodies > 0)
-		{
-			Lines.Add(FString::Printf(TEXT("[ ] Bury the bodies (%d left)"), UnburiedBodies));
+			FString CreepyLine;
+			if (Grave && Grave->IsFullForBurning())
+			{
+				CreepyLine = TEXT("[ ] Burn the bodies (Equip Lighter [2])");
+			}
+			else if (Grave && Grave->IsBurning())
+			{
+				CreepyLine = TEXT("[...] Burning the bodies...");
+			}
+			else if (UnburiedBodies > 0)
+			{
+				CreepyLine = FString::Printf(TEXT("[ ] Bury the bodies (%d left)"), UnburiedBodies);
+			}
+			else
+			{
+				CreepyLine = TEXT("[x] Bury the bodies");
+			}
+
+			TaskListCreepyBodyText->SetText(FText::FromString(CreepyLine));
+			TaskListCreepyBodyText->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 		}
 		else
 		{
-			Lines.Add(TEXT("[x] Bury the bodies"));
+			TaskListCreepyBodyText->SetVisibility(ESlateVisibility::Collapsed);
 		}
 	}
 
 	// "Go to sleep" ONLY appears once the clock hits 12:00 AM (IsNightWindow() == true)
-	if (Sub->IsNightWindow())
+	if (TaskListSleepText)
 	{
-		Lines.Add(TEXT("[ ] Go to sleep"));
+		TaskListSleepText->SetVisibility(Sub->IsNightWindow()
+			? ESlateVisibility::SelfHitTestInvisible
+			: ESlateVisibility::Collapsed);
 	}
-
-	TaskListBodyText->SetText(FText::FromString(FString::Join(Lines, TEXT("\n"))));
-	TaskListBodyText->SetColorAndOpacity(FSlateColor(FLinearColor(0.93f, 0.95f, 0.94f, 1.0f)));
 }
 
 void UGoldHUDWidget::RefreshClockDisplay()
