@@ -719,6 +719,26 @@ bool UFarmingComponent::IsValidPlotPlacementLocation(const FVector& Location, co
 		}
 	}
 
+	// Only the dirt band around the OUTSIDE of the farm fence is farmable. The
+	// fenced crop field and distant grass remain protected from new plot placement.
+	// Fence bounds come from Scripts/create_phase2_farm_level.py.
+	const FVector2D FenceMin(150.0f, -650.0f);
+	const FVector2D FenceMax(1250.0f, 650.0f);
+	constexpr float FenceBandInner = 90.0f;
+	constexpr float FenceBandOuter = 300.0f;
+	const FVector2D RelSoil = FVector2D(Location.X - FarmWorldOffset.X, Location.Y - FarmWorldOffset.Y);
+	const bool bOutsideFence =
+		RelSoil.X < FenceMin.X - FenceBandInner || RelSoil.X > FenceMax.X + FenceBandInner ||
+		RelSoil.Y < FenceMin.Y - FenceBandInner || RelSoil.Y > FenceMax.Y + FenceBandInner;
+	const bool bNearFence =
+		RelSoil.X >= FenceMin.X - FenceBandOuter && RelSoil.X <= FenceMax.X + FenceBandOuter &&
+		RelSoil.Y >= FenceMin.Y - FenceBandOuter && RelSoil.Y <= FenceMax.Y + FenceBandOuter;
+	if (!bOutsideFence || !bNearFence)
+	{
+		OutRejectReason = TEXT("Farm plots can only be placed on the dirt around the outside of the fence.");
+		return false;
+	}
+
 	// Farmhouse footprint.
 	for (TActorIterator<AFarmHouseActor> It(World); It; ++It)
 	{

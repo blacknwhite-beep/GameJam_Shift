@@ -234,17 +234,9 @@ void AShooterNPCSpawner::OnNPCDied()
 	bWaitingForDeath = false;
 	CurrentNPC.Reset();
 
-	// decrease the spawn counter
-	--SpawnCount;
-
-	// is this the last NPC we should spawn?
-	if (SpawnCount <= 0)
-	{
-		return;
-	}
-
-	// Hard minimum: this spawner cannot create another zombie until at least
-	// 5 seconds after its own previous zombie's death event.
+	// Zombies keep respawning throughout the night. SpawnCount == 0 disables the
+	// spawner entirely; a positive value no longer limits the number of kills.
+	// Dawn is handled by IsSpawnEligible(), which suspends all new spawns at 06:00.
 	NextSpawnTime = GetWorld()->GetTimeSeconds() + FMath::Max(5.0f, RespawnDelay);
 	EvaluateSpawnState();
 }
