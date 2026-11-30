@@ -36,6 +36,8 @@ public:
 	virtual void NativeDestruct() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 	virtual FReply NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
+	/** Consume clicks that land on the menu backdrop so focus never falls through to the 3D viewport. */
+	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 
 	/** Dismisses the Start Menu, cleans up the preview cameras, and begins gameplay */
 	UFUNCTION()
@@ -84,11 +86,26 @@ protected:
 	void DestroySplitScreenCameras();
 	void EnsurePreviewCropsInFarm();
 
+	/** Re-applies UI-only input and a visible cursor while this overlay is active. */
+	void EnforceMenuFocus();
+	/** True once the streamed farm level (or any farm actor) is actually in the world. */
+	bool HasFarmPreviewScene() const;
+	/** Captures both preview scenes and reveals them over the non-black fallback backdrops. */
+	void RefreshPreviewCaptures();
+
 	UPROPERTY(Transient)
 	TObjectPtr<UImage> TopFarmViewImage;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UImage> BottomCombatViewImage;
+
+	/** Warm non-black fill behind the farm preview until its render target has a real frame. */
+	UPROPERTY(Transient)
+	TObjectPtr<UBorder> FarmFallbackBackdrop;
+
+	/** Cool non-black fill behind the combat preview until its render target has a real frame. */
+	UPROPERTY(Transient)
+	TObjectPtr<UBorder> CombatFallbackBackdrop;
 
 	/** Full-screen live-game blur and dark shade used only by pause mode. */
 	UPROPERTY(Transient)
@@ -173,5 +190,11 @@ protected:
 	float MenuElapsedSeconds = 0.0f;
 	bool bSeededPreviewCrops = false;
 	bool bPauseMenuMode = false;
+	/** Set just before we close the menu so NativeTick stops re-asserting UI input. */
+	bool bMenuClosing = false;
+	/** Both preview captures have been refreshed and the render-target images revealed. */
+	bool bPreviewCapturesRefreshed = false;
+	/** Throttles the one-shot farm-visibility scan while the previews warm up. */
+	float NextFarmSceneCheckTime = 0.25f;
 	int32 ActiveTabIndex = 0;
 };

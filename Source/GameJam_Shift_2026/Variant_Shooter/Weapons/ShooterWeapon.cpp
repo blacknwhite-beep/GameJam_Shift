@@ -11,6 +11,8 @@
 #include "Kismet/GameplayStatics.h"
 #include "Engine/World.h"
 #include "ShooterProjectile.h"
+#include "BulletTracer.h"
+#include "Variant_Shooter/AI/ZombieEnemy.h"
 #include "ShooterWeaponHolder.h"
 #include "Components/SceneComponent.h"
 #include "Camera/CameraComponent.h"
@@ -25,6 +27,7 @@
 #include "Materials/MaterialInterface.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/DamageType.h"
 
 AShooterWeapon::AShooterWeapon()
 {
@@ -759,22 +762,106 @@ void AShooterWeapon::FireCooldownExpired()
 
 void AShooterWeapon::FireProjectile(const FVector& TargetLocation)
 {
-	const FVector MuzzleLoc = GetMuzzleWorldLocation();
-
-	// get the projectile transform
-	FTransform ProjectileTransform = CalculateProjectileSpawnTransform(TargetLocation);
-	
-	// spawn the projectile
-	FActorSpawnParameters SpawnParams;
-	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	SpawnParams.TransformScaleMethod = ESpawnActorScaleMethod::OverrideRootScale;
-	SpawnParams.Owner = GetOwner();
-	SpawnParams.Instigator = PawnOwner;
-
-	AShooterProjectile* Projectile = GetWorld()->SpawnActor<AShooterProjectile>(ProjectileClass, ProjectileTransform, SpawnParams);
-	if (Projectile)
+	UWorld* World = GetWorld();
+	if (!World)
 	{
-		Projectile->SetTracerStartLocation(MuzzleLoc);
+		return;
+	}
+
+	const FVector MuzzleLoc = GetMuzzleWorldLocation();
+	const AShooterProjectile* ProjectileCDO = ProjectileClass ? ProjectileClass->GetDefaultObject<AShooterProjectile>() : nullptr;
+	const bool bIsExplosive = ProjectileCDO && ProjectileCDO->IsExplosiveProjectile();
+
+	if (bIsExplosive)
+	{
+		// Explosive / grenade launcher rounds remain physical projectiles
+		FTransform ProjectileTransform = CalculateProjectileSpawnTransform(TargetLocation);
+		FActorSpawnParameters SpawnParams;
+		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		SpawnParams.TransformScaleMethod = ESpawnActorScaleMethod::OverrideRootScale;
+		SpawnParams.Owner = GetOwner();
+		SpawnParams.Instigator = PawnOwner;
+
+		if (AShooterProjectile* Projectile = World->SpawnActor<AShooterProjectile>(ProjectileClass, ProjectileTransform, SpawnParams))
+		{
+			Projectile->SetTracerStartLocation(MuzzleLoc);
+		}
+	}
+	else
+	{
+		// Instant hitscan for all bullet weapons: zero travel delay, pinpoint accuracy at all distances,
+		// and immediate muzzle-to-impact or muzzle-to-sky tracers even when firing into open air.
+		const AShooterCharacter* OwnerChar = Cast<AShooterCharacter>(GetOwner());
+		const UCameraComponent* OwnerCam = OwnerChar ? OwnerChar->GetFirstPersonCameraComponent() : nullptr;
+		const FVector TraceStart = OwnerCam ? OwnerCam->GetComponentLocation() : MuzzleLoc;
+
+		FVector BaseDir = (TargetLocation - TraceStart).GetSafeNormal();
+		if (BaseDir.IsNearlyZero())
+		{
+			BaseDir = OwnerCam ? OwnerCam->GetForwardVector() : GetActorForwardVector();
+		}
+
+		// Consistent angular spread (degrees) so long-range shots stay accurate instead of world-unit jitter
+		const float SpreadDeg = bFullAuto ? 0.55f : 0.20f;
+		const FVector ShotDir = FMath::VRandCone(BaseDir, FMath::DegreesToRadians(SpreadDeg)).GetSafeNormal();
+
+		constexpr float MaxBulletRange = 25000.0f;
+		const FVector TraceEnd = TraceStart + ShotDir * MaxBulletRange;
+
+		FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(ShooterWeaponHitscan), true);
+		QueryParams.AddIgnoredActor(this);
+		if (GetOwner())
+		{
+			QueryParams.AddIgnoredActor(GetOwner());
+		}
+		if (PawnOwner)
+		{
+			QueryParams.AddIgnoredActor(PawnOwner);
+		}
+
+		FHitResult Hit;
+		const bool bHit = World->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd, ECC_Visibility, QueryParams);
+
+		const FVector TracerEnd = bHit ? Hit.ImpactPoint : (TraceStart + ShotDir * 18000.0f);
+		const FVector TracerNormal = bHit ? Hit.ImpactNormal : (-ShotDir);
+		ABulletTracer::SpawnTracer(World, MuzzleLoc, TracerEnd, TracerNormal);
+
+		if (bHit)
+		{
+			const float DamageAmount = ProjectileCDO ? ProjectileCDO->GetHitDamage() : 25.0f;
+			TSubclassOf<UDamageType> DamageTypeClass = (ProjectileCDO && ProjectileCDO->GetHitDamageType())
+				? ProjectileCDO->GetHitDamageType()
+				: TSubclassOf<UDamageType>(UDamageType::StaticClass());
+			const float PhysForce = ProjectileCDO ? ProjectileCDO->GetPhysicsForce() : 100.0f;
+
+			if (PawnOwner)
+			{
+				const float Loudness = ProjectileCDO ? ProjectileCDO->GetNoiseLoudness() : 3.0f;
+				const float Range = ProjectileCDO ? ProjectileCDO->GetNoiseRange() : 3000.0f;
+				const FName Tag = ProjectileCDO ? ProjectileCDO->GetNoiseTag() : FName("Projectile");
+				PawnOwner->MakeNoise(Loudness, PawnOwner, Hit.ImpactPoint, Range, Tag);
+			}
+
+			AActor* HitActor = Hit.GetActor();
+			UPrimitiveComponent* HitComp = Hit.GetComponent();
+			if (ACharacter* HitCharacter = Cast<ACharacter>(HitActor))
+			{
+				if (HitCharacter != GetOwner())
+				{
+					if (AZombieEnemy* HitZombie = Cast<AZombieEnemy>(HitCharacter))
+					{
+						HitZombie->ApplyBulletWound(Hit.ImpactPoint, ShotDir);
+					}
+					AController* InstigatorController = PawnOwner ? PawnOwner->GetController() : nullptr;
+					UGameplayStatics::ApplyDamage(HitCharacter, DamageAmount, InstigatorController, this, DamageTypeClass);
+				}
+			}
+
+			if (HitComp && HitComp->IsSimulatingPhysics())
+			{
+				HitComp->AddImpulseAtLocation(ShotDir * PhysForce, Hit.ImpactPoint);
+			}
+		}
 	}
 
 	// Play a crisp, per-shot gunshot transient synced 1:1 with every single bullet leaving the barrel
@@ -824,7 +911,7 @@ void AShooterWeapon::FireProjectile(const FVector& TargetLocation)
 
 	// consume bullets (unless Developer Mode infinite ammo is enabled)
 	bool bDevInfiniteAmmo = false;
-	if (const UWorld* World = GetWorld())
+	if (World)
 	{
 		if (const UGameInstance* GI = World->GetGameInstance())
 		{

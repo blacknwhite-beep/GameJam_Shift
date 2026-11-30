@@ -75,6 +75,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Farming|Placement")
 	void CancelPlotPlacement();
 
+	/**
+	 * Validates a candidate farm-plot placement location.
+	 * Returns true only when the spot is valid outdoor farm soil; otherwise fills OutRejectReason.
+	 */
+	bool IsValidPlotPlacementLocation(const FVector& Location, const FHitResult& GroundHit, FString& OutRejectReason) const;
+
 	/** Returns true while the player is positioning a green plot preview */
 	UFUNCTION(BlueprintPure, Category = "Farming|Placement")
 	bool IsPlacingPlot() const { return bIsPlacingPlot; }

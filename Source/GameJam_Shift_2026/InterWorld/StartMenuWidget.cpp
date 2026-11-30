@@ -30,6 +30,7 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Engine/GameInstance.h"
+#include "Engine/LevelStreaming.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -76,69 +77,46 @@ void UStartMenuWidget::NativeOnInitialized()
 		ShadeSlot->SetOffsets(FMargin(0.0f));
 	}
 
+	// Non-black fallback fills for both preview halves. They are added before the
+	// render-target images, and stay visible until a real captured frame exists, so
+	// a first packaged launch can never show a black screen while targets warm up.
+	FarmFallbackBackdrop = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("FarmFallbackBackdrop"));
+	FarmFallbackBackdrop->SetBrushColor(FLinearColor(0.16f, 0.31f, 0.50f, 1.0f));
+	if (UCanvasPanelSlot* FarmFallbackSlot = RootCanvas->AddChildToCanvas(FarmFallbackBackdrop))
+	{
+		FarmFallbackSlot->SetAnchors(FAnchors(0.0f, 0.0f, 1.0f, 0.50f));
+		FarmFallbackSlot->SetOffsets(FMargin(0.0f));
+	}
+
+	CombatFallbackBackdrop = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("CombatFallbackBackdrop"));
+	CombatFallbackBackdrop->SetBrushColor(FLinearColor(0.05f, 0.09f, 0.15f, 1.0f));
+	if (UCanvasPanelSlot* CombatFallbackSlot = RootCanvas->AddChildToCanvas(CombatFallbackBackdrop))
+	{
+		CombatFallbackSlot->SetAnchors(FAnchors(0.0f, 0.50f, 1.0f, 1.0f));
+		CombatFallbackSlot->SetOffsets(FMargin(0.0f));
+	}
+
 	// =========================================================================
 	// 1. TOP HALF (0.0 -> 0.50 Y): Live Sunlit Farm Dimension Preview
 	// =========================================================================
 	TopFarmViewImage = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), TEXT("TopFarmViewImage"));
+	TopFarmViewImage->SetVisibility(ESlateVisibility::Collapsed);
 	if (UCanvasPanelSlot* TopSlot = RootCanvas->AddChildToCanvas(TopFarmViewImage))
 	{
 		TopSlot->SetAnchors(FAnchors(0.0f, 0.0f, 1.0f, 0.50f));
 		TopSlot->SetOffsets(FMargin(0.0f));
 	}
 
-	// Top-Left Farm Dimension Badge
-	FarmBadge = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("FarmBadge"));
-	FarmBadge->SetBrushColor(FLinearColor(0.04f, 0.14f, 0.07f, 0.88f));
-	FarmBadge->SetPadding(FMargin(16.0f, 8.0f));
-	if (UCanvasPanelSlot* FBSlot = RootCanvas->AddChildToCanvas(FarmBadge))
-	{
-		FBSlot->SetAnchors(FAnchors(0.0f, 0.0f));
-		FBSlot->SetAlignment(FVector2D(0.0f, 0.0f));
-		FBSlot->SetPosition(FVector2D(28.0f, 24.0f));
-		FBSlot->SetAutoSize(true);
-	}
-
-	UTextBlock* FarmBadgeTxt = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("FarmBadgeTxt"));
-	FarmBadgeTxt->SetText(FText::FromString(TEXT("SANCTUARY FARM DIMENSION  (Z = -20,000)\nGrow 9mm, 12G & 5.56mm Ammo Crops  |  Barn Arsenal & Seed Store")));
-	FarmBadgeTxt->SetColorAndOpacity(FSlateColor(FLinearColor(0.62f, 0.98f, 0.72f, 1.0f)));
-	{
-		FSlateFontInfo F = FarmBadgeTxt->GetFont();
-		F.Size = 10;
-		FarmBadgeTxt->SetFont(F);
-	}
-	FarmBadge->SetContent(FarmBadgeTxt);
-
 	// =========================================================================
 	// 2. BOTTOM HALF (0.50 -> 1.0 Y): Live Zombie Quarantine Compound Preview
 	// =========================================================================
 	BottomCombatViewImage = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), TEXT("BottomCombatViewImage"));
+	BottomCombatViewImage->SetVisibility(ESlateVisibility::Collapsed);
 	if (UCanvasPanelSlot* BotSlot = RootCanvas->AddChildToCanvas(BottomCombatViewImage))
 	{
 		BotSlot->SetAnchors(FAnchors(0.0f, 0.50f, 1.0f, 1.0f));
 		BotSlot->SetOffsets(FMargin(0.0f));
 	}
-
-	// Bottom-Left Combat Dimension Badge
-	CombatBadge = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("CombatBadge"));
-	CombatBadge->SetBrushColor(FLinearColor(0.14f, 0.04f, 0.04f, 0.88f));
-	CombatBadge->SetPadding(FMargin(16.0f, 8.0f));
-	if (UCanvasPanelSlot* CBSlot = RootCanvas->AddChildToCanvas(CombatBadge))
-	{
-		CBSlot->SetAnchors(FAnchors(0.0f, 1.0f));
-		CBSlot->SetAlignment(FVector2D(0.0f, 1.0f));
-		CBSlot->SetPosition(FVector2D(28.0f, -24.0f));
-		CBSlot->SetAutoSize(true);
-	}
-
-	UTextBlock* CombatBadgeTxt = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("CombatBadgeTxt"));
-	CombatBadgeTxt->SetText(FText::FromString(TEXT("QUARANTINE COMPOUND — COMBAT DIMENSION  (Z = 0)\nEliminate Roaming Zombies (+100G)  |  7-Gun Radial Wheel [Hold TAB]")));
-	CombatBadgeTxt->SetColorAndOpacity(FSlateColor(FLinearColor(1.0f, 0.65f, 0.58f, 1.0f)));
-	{
-		FSlateFontInfo F = CombatBadgeTxt->GetFont();
-		F.Size = 10;
-		CombatBadgeTxt->SetFont(F);
-	}
-	CombatBadge->SetContent(CombatBadgeTxt);
 
 	// =========================================================================
 	// 3. HORIZONTAL RIFT DIVIDER BAR AT Y = 0.50
@@ -180,34 +158,18 @@ void UStartMenuWidget::NativeOnInitialized()
 
 	// Title
 	UTextBlock* TitleText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("GameTitleText"));
-	TitleText->SetText(FText::FromString(TEXT("DIMENSION SHIFT: HARVEST & HORDE")));
+	TitleText->SetText(FText::FromString(TEXT("SHIFTED MINDS")));
 	TitleText->SetJustification(ETextJustify::Center);
 	TitleText->SetColorAndOpacity(FSlateColor(FLinearColor(0.98f, 0.90f, 0.42f, 1.0f)));
 	{
 		FSlateFontInfo F = TitleText->GetFont();
-		F.Size = 22;
+		F.Size = 26;
 		TitleText->SetFont(F);
 	}
 	if (UVerticalBoxSlot* TSlot = MenuVBox->AddChildToVerticalBox(TitleText))
 	{
 		TSlot->SetHorizontalAlignment(HAlign_Center);
-		TSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 4.0f));
-	}
-
-	// Tagline
-	UTextBlock* SubtitleText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("GameSubtitleText"));
-	SubtitleText->SetText(FText::FromString(TEXT("TOP: CULTIVATE AMMO IN THE FARM VALLEY   |   BOTTOM: SURVIVE THE ZOMBIE QUARANTINE")));
-	SubtitleText->SetJustification(ETextJustify::Center);
-	SubtitleText->SetColorAndOpacity(FSlateColor(FLinearColor(0.58f, 0.92f, 0.88f, 1.0f)));
-	{
-		FSlateFontInfo F = SubtitleText->GetFont();
-		F.Size = 10;
-		SubtitleText->SetFont(F);
-	}
-	if (UVerticalBoxSlot* SubSlot = MenuVBox->AddChildToVerticalBox(SubtitleText))
-	{
-		SubSlot->SetHorizontalAlignment(HAlign_Center);
-		SubSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 10.0f));
+		TSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 12.0f));
 	}
 
 	// =========================================================================
@@ -574,20 +536,127 @@ void UStartMenuWidget::NativeConstruct()
 		}
 	}
 
-	if (APlayerController* PC = GetOwningPlayer())
-	{
-		PC->SetShowMouseCursor(true);
-		FInputModeGameAndUI Mode;
-		Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
-		Mode.SetWidgetToFocus(TakeWidget());
-		PC->SetInputMode(Mode);
-	}
+	// Strict UI focus from the first frame: FInputModeGameAndUI let stray viewport
+	// clicks steal focus on the main menu.
+	bMenuClosing = false;
+	EnforceMenuFocus();
 }
 
 void UStartMenuWidget::NativeDestruct()
 {
 	DestroySplitScreenCameras();
 	Super::NativeDestruct();
+}
+
+void UStartMenuWidget::EnforceMenuFocus()
+{
+	if (bMenuClosing)
+	{
+		return;
+	}
+
+	APlayerController* PC = GetOwningPlayer();
+	if (!IsValid(PC))
+	{
+		return;
+	}
+
+	// UI-only keeps every click inside the menu; DoNotLock avoids trapping the
+	// pointer on machines where the viewport tries to capture it.
+	PC->SetShowMouseCursor(true);
+	FInputModeUIOnly Mode;
+	Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	Mode.SetWidgetToFocus(TakeWidget());
+	PC->SetInputMode(Mode);
+}
+
+bool UStartMenuWidget::HasFarmPreviewScene() const
+{
+	UWorld* World = GetWorld();
+	if (!IsValid(World))
+	{
+		return false;
+	}
+
+	// The farm level is streamed in asynchronously. A loaded/visible streaming
+	// level is the most direct signal; some configurations use a prototype
+	// platform instead, so also accept any farm-side actor that is not ours.
+	for (ULevelStreaming* Stream : World->GetStreamingLevels())
+	{
+		if (IsValid(Stream) && (Stream->IsLevelLoaded() || Stream->IsLevelVisible()))
+		{
+			return true;
+		}
+	}
+
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		const AActor* Actor = *It;
+		if (IsValid(Actor) && Actor != FarmCaptureActor.Get() && Actor != CombatCaptureActor.Get()
+			&& Actor->GetActorLocation().Z < -10000.0f)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+void UStartMenuWidget::RefreshPreviewCaptures()
+{
+	if (bPreviewCapturesRefreshed || bPauseMenuMode)
+	{
+		return;
+	}
+
+	bool bFarmCaptured = false;
+	if (IsValid(FarmCaptureActor.Get()))
+	{
+		if (USceneCaptureComponent2D* Cap = FarmCaptureActor->FindComponentByClass<USceneCaptureComponent2D>())
+		{
+			if (IsValid(Cap->TextureTarget.Get()))
+			{
+				Cap->CaptureScene();
+				bFarmCaptured = true;
+			}
+		}
+	}
+
+	bool bCombatCaptured = false;
+	if (IsValid(CombatCaptureActor.Get()))
+	{
+		if (USceneCaptureComponent2D* Cap = CombatCaptureActor->FindComponentByClass<USceneCaptureComponent2D>())
+		{
+			if (IsValid(Cap->TextureTarget.Get()))
+			{
+				Cap->CaptureScene();
+				bCombatCaptured = true;
+			}
+		}
+	}
+
+	if (!bFarmCaptured || !bCombatCaptured)
+	{
+		// Keep the fallback fills until both targets are ready to draw.
+		return;
+	}
+
+	bPreviewCapturesRefreshed = true;
+	if (TopFarmViewImage)
+	{
+		TopFarmViewImage->SetVisibility(ESlateVisibility::Visible);
+	}
+	if (BottomCombatViewImage)
+	{
+		BottomCombatViewImage->SetVisibility(ESlateVisibility::Visible);
+	}
+	if (FarmFallbackBackdrop)
+	{
+		FarmFallbackBackdrop->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	if (CombatFallbackBackdrop)
+	{
+		CombatFallbackBackdrop->SetVisibility(ESlateVisibility::Collapsed);
+	}
 }
 
 void UStartMenuWidget::SpawnSplitScreenCameras()
@@ -848,6 +917,19 @@ void UStartMenuWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
 
+	// The viewport/other UI can clear the cursor flag while the menu is up.
+	// Re-assert UI-only input immediately so the pointer can never be stolen.
+	if (IsInViewport() && IsVisible())
+	{
+		if (APlayerController* PC = GetOwningPlayer())
+		{
+			if (!PC->bShowMouseCursor)
+			{
+				EnforceMenuFocus();
+			}
+		}
+	}
+
 	if (bPauseMenuMode)
 	{
 		// The live game is paused and blurred; no preview cameras need ticking.
@@ -856,6 +938,18 @@ void UStartMenuWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime
 
 	MenuElapsedSeconds += InDeltaTime;
 	EnsurePreviewCropsInFarm();
+
+	// Re-capture once the streamed farm level is actually present (or after a
+	// short fallback delay if this configuration has no farm actors at all).
+	// The actor scan is throttled so warm-up costs almost nothing per frame.
+	if (!bPreviewCapturesRefreshed && MenuElapsedSeconds >= NextFarmSceneCheckTime)
+	{
+		NextFarmSceneCheckTime = MenuElapsedSeconds + 0.25f;
+		if (MenuElapsedSeconds > 5.0f || HasFarmPreviewScene())
+		{
+			RefreshPreviewCaptures();
+		}
+	}
 
 	// 1. Gently pan the Top Half Farm Camera across the Crop Plots, Red Barn, Silo & Trees
 	if (FarmCaptureActor)
@@ -957,6 +1051,14 @@ FReply UStartMenuWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKey
 	return Super::NativeOnKeyDown(InGeometry, InKeyEvent);
 }
 
+FReply UStartMenuWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	// Buttons and sliders receive their own mouse-down before it bubbles here.
+	// Consuming background clicks keeps Slate from giving keyboard focus back to
+	// the 3D viewport, which used to make the cursor vanish on the main menu.
+	return FReply::Handled();
+}
+
 void UStartMenuWidget::OnTabPlayClicked()
 {
 	if (bPauseMenuMode)
@@ -980,8 +1082,10 @@ void UStartMenuWidget::OpenOnSettingsTab()
 
 void UStartMenuWidget::OpenPauseMenu()
 {
+	bMenuClosing = false;
 	bPauseMenuMode = true;
 	OpenOnSettingsTab();
+	EnforceMenuFocus();
 
 	if (PauseBackgroundBlur)
 	{
@@ -999,6 +1103,16 @@ void UStartMenuWidget::OpenPauseMenu()
 	if (BottomCombatViewImage)
 	{
 		BottomCombatViewImage->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	// Pause mode paints the live, blurred game; the start-menu fallback fills
+	// must not cover it.
+	if (FarmFallbackBackdrop)
+	{
+		FarmFallbackBackdrop->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	if (CombatFallbackBackdrop)
+	{
+		CombatFallbackBackdrop->SetVisibility(ESlateVisibility::Collapsed);
 	}
 	if (FarmBadge)
 	{
@@ -1037,6 +1151,7 @@ void UStartMenuWidget::OpenPauseMenu()
 
 void UStartMenuWidget::ClosePauseMenu()
 {
+	bMenuClosing = true;
 	bPauseMenuMode = false;
 	if (APlayerController* PC = GetOwningPlayer())
 	{
@@ -1156,6 +1271,8 @@ void UStartMenuWidget::OnToggleDeveloperModeClicked()
 
 void UStartMenuWidget::OnStartGameClicked()
 {
+	// Stop NativeTick from re-asserting UI-only input while we hand control back.
+	bMenuClosing = true;
 	if (bPauseMenuMode)
 	{
 		ClosePauseMenu();

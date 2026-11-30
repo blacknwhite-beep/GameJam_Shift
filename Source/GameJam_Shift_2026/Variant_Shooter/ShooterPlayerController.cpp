@@ -7,6 +7,7 @@
 #include "InputMappingContext.h"
 #include "Kismet/GameplayStatics.h"
 #include "GameFramework/PlayerStart.h"
+#include "TimerManager.h"
 #include "ShooterCharacter.h"
 #include "ShooterBulletCounterUI.h"
 #include "DimensionShiftSubsystem.h"
@@ -83,14 +84,47 @@ void AShooterPlayerController::BeginPlay()
 
 		if (bShouldShowStartMenu)
 		{
-			StartMenuWidget = CreateWidget<UStartMenuWidget>(this, UStartMenuWidget::StaticClass());
-			if (StartMenuWidget)
+			ShowStartMenu();
+		}
+	}
+}
+
+void AShooterPlayerController::ShowStartMenu()
+{
+	if (!IsLocalPlayerController() || (IsValid(StartMenuWidget.Get()) && StartMenuWidget->IsInViewport()))
+	{
+		return;
+	}
+
+	++StartMenuCreationAttempts;
+	StartMenuWidget = CreateWidget<UStartMenuWidget>(this, UStartMenuWidget::StaticClass());
+	if (!IsValid(StartMenuWidget.Get()))
+	{
+		// On a cold packaged launch the widget tree may not be ready yet. Retry a
+		// few times on later ticks instead of leaving the player with no UI.
+		if (StartMenuCreationAttempts < 3)
+		{
+			if (UWorld* World = GetWorld())
 			{
-				StartMenuWidget->AddToViewport(100);
+				World->GetTimerManager().SetTimerForNextTick(this, &AShooterPlayerController::ShowStartMenu);
 			}
 		}
-		
+		else
+		{
+			UE_LOG(LogGameJam_Shift_2026, Error, TEXT("Could not create the Start Menu widget after 3 attempts."));
+		}
+		return;
 	}
+
+	StartMenuWidget->AddToViewport(100);
+
+	// First-frame safety: NativeConstruct also enforces this, but a packaged
+	// first launch can hand viewport focus back before the widget ticks.
+	bShowMouseCursor = true;
+	FInputModeUIOnly Mode;
+	Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	Mode.SetWidgetToFocus(StartMenuWidget->TakeWidget());
+	SetInputMode(Mode);
 }
 
 void AShooterPlayerController::SetupInputComponent()

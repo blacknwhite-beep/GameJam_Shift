@@ -14,6 +14,7 @@ class UBorder;
  *  - Top-Right: Gold balance & +100 kill delta popup.
  *  - Middle-Right: 24-Hour Day/Night Clock, Day counter, active phase (FARM / ZOMBIE NIGHT),
  *    and Shift Unlock status indicator (plus [+] Dev skip hint when Developer Mode is active).
+ *  - Bottom-Left: Permanent "[F] Flashlight: ON/OFF" hint (Combat / Zombie world only).
  */
 UCLASS()
 class GAMEJAM_SHIFT_2026_API UGoldHUDWidget : public UUserWidget
@@ -37,11 +38,21 @@ protected:
 	void RefreshTaskList();
 	void RefreshCrosshairPrompt();
 
+	/** Shows/updates the permanent bottom-left [F] flashlight hint (Combat / Zombie world only). */
+	void RefreshFlashlightHint();
+
 	UPROPERTY(Transient)
 	TObjectPtr<UBorder> CrosshairPromptBorder;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> CrosshairPromptText;
+
+	/** Bottom-left "[F] Flashlight: ON/OFF" badge — only visible in the dark Zombie world. */
+	UPROPERTY(Transient)
+	TObjectPtr<UBorder> FlashlightHintBorder;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> FlashlightHintText;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UBorder> TaskListCardBorder;

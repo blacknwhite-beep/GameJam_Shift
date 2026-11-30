@@ -2,12 +2,11 @@
 
 #include "DeadCivilianBody.h"
 #include "Components/SceneComponent.h"
-#include "Components/SkeletalMeshComponent.h"
+#include "Components/PoseableMeshComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
-#include "Animation/AnimSequence.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
@@ -18,7 +17,7 @@ ADeadCivilianBody::ADeadCivilianBody()
 	RootScene = CreateDefaultSubobject<USceneComponent>(TEXT("RootScene"));
 	SetRootComponent(RootScene);
 
-	BodyMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("BodyMesh"));
+	BodyMesh = CreateDefaultSubobject<UPoseableMeshComponent>(TEXT("BodyMesh"));
 	BodyMesh->SetupAttachment(RootScene);
 	BodyMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	BodyMesh->SetCastShadow(true);
@@ -51,7 +50,6 @@ void ADeadCivilianBody::InitializeRandomCorpse()
 	{
 		return;
 	}
-	bInitialized = true;
 
 	// 1. Randomly pick between our 2 civilian NPC variations (50/50)
 	const bool bUseBlueShorts = FMath::RandBool();
@@ -59,10 +57,15 @@ void ADeadCivilianBody::InitializeRandomCorpse()
 		? TEXT("/Game/Dev_Blueprint/Characters/Civilians/SKM_Civilian_BlueShirt_Shorts.SKM_Civilian_BlueShirt_Shorts")
 		: TEXT("/Game/Dev_Blueprint/Characters/Civilians/SKM_Civilian_RedShirt_Jeans.SKM_Civilian_RedShirt_Jeans");
 
-	if (USkeletalMesh* CivMesh = LoadObject<USkeletalMesh>(nullptr, MeshPath))
+	USkeletalMesh* CivMesh = LoadObject<USkeletalMesh>(nullptr, MeshPath);
+	if (!CivMesh)
 	{
-		BodyMesh->SetSkeletalMesh(CivMesh, true);
+		UE_LOG(LogTemp, Warning, TEXT("ADeadCivilianBody: Failed to load civilian mesh %s"), MeshPath);
+		return;
 	}
+
+	bInitialized = true;
+	BodyMesh->SetSkinnedAssetAndUpdate(CivMesh, true);
 
 	// 2. Apply one of 5 varied lying dead poses
 	LyingPoseIndex = FMath::RandRange(0, 4);
@@ -85,8 +88,6 @@ void ADeadCivilianBody::ApplyLyingPose(int32 PoseIdx)
 		return;
 	}
 
-	// Keep BodyMesh in its clean, undistorted reference pose (no animation playback that can
-	// distort FBX bind-pose matrices on the shirt/shoulders) and vary 5 dead lying orientations!
 	FVector MeshRelLoc(0.0f, 0.0f, 14.0f);
 	FRotator MeshRelRot(0.0f, 0.0f, 0.0f);
 
@@ -127,13 +128,151 @@ void ADeadCivilianBody::ApplyLyingPose(int32 PoseIdx)
 	BodyMesh->SetRelativeLocation(MeshRelLoc);
 	BodyMesh->SetRelativeRotation(MeshRelRot);
 	BodyMesh->SetRelativeScale3D(FVector(1.0f));
-	BodyMesh->Stop();
+	ApplyNaturalLimbPose(PoseIdx, false);
+}
+
+void ADeadCivilianBody::ApplyNaturalLimbPose(int32 PoseIdx, bool bCarriedPose)
+{
+	if (!BodyMesh || !BodyMesh->GetSkinnedAsset())
+	{
+		return;
+	}
+
+	// Reset limb bones to clean reference pose first (leaves spine_* & clavicle_* untouched so shirts NEVER twist!)
+	static const FName LimbBones[] = {
+		FName("upperarm_l"), FName("lowerarm_l"),
+		FName("upperarm_r"), FName("lowerarm_r"),
+		FName("thigh_l"),    FName("calf_l"),
+		FName("thigh_r"),    FName("calf_r")
+	};
+	for (const FName& BoneName : LimbBones)
+	{
+		if (BodyMesh->GetBoneIndex(BoneName) != INDEX_NONE)
+		{
+			BodyMesh->ResetBoneTransformByName(BoneName);
+		}
+	}
 	BodyMesh->RefreshBoneTransforms();
+
+	if (BodyMesh->GetBoneIndex(FName("upperarm_l")) == INDEX_NONE ||
+		BodyMesh->GetBoneIndex(FName("upperarm_r")) == INDEX_NONE)
+	{
+		return;
+	}
+
+	// Dynamically derive the skeleton's true Left / Right / Forward axes in Component Space
+	const FVector PosArmL = BodyMesh->GetBoneLocationByName(FName("upperarm_l"), EBoneSpaces::ComponentSpace);
+	const FVector PosArmR = BodyMesh->GetBoneLocationByName(FName("upperarm_r"), EBoneSpaces::ComponentSpace);
+	const FVector LeftDir = FVector(PosArmL.X - PosArmR.X, PosArmL.Y - PosArmR.Y, 0.0f).GetSafeNormal();
+	if (LeftDir.IsNearlyZero())
+	{
+		return;
+	}
+	const FVector RightDir = -LeftDir;
+	const FVector DownDir(0.0f, 0.0f, -1.0f);
+	const FVector ForwardDir = FVector::CrossProduct(DownDir, LeftDir).GetSafeNormal();
+
+	auto AimBoneToward = [&](FName BoneName, FName ChildBoneName, const FVector& DesiredDirCS)
+	{
+		if (BodyMesh->GetBoneIndex(BoneName) == INDEX_NONE ||
+			BodyMesh->GetBoneIndex(ChildBoneName) == INDEX_NONE)
+		{
+			return;
+		}
+		const FVector BonePos = BodyMesh->GetBoneLocationByName(BoneName, EBoneSpaces::ComponentSpace);
+		const FVector ChildPos = BodyMesh->GetBoneLocationByName(ChildBoneName, EBoneSpaces::ComponentSpace);
+		const FVector CurDir = (ChildPos - BonePos).GetSafeNormal();
+		const FVector TargetDir = DesiredDirCS.GetSafeNormal();
+		if (CurDir.IsNearlyZero() || TargetDir.IsNearlyZero())
+		{
+			return;
+		}
+		const FQuat DeltaQ = FQuat::FindBetweenNormals(CurDir, TargetDir);
+		const FQuat CurRot = BodyMesh->GetBoneRotationByName(BoneName, EBoneSpaces::ComponentSpace).Quaternion();
+		BodyMesh->SetBoneRotationByName(BoneName, (DeltaQ * CurRot).Rotator(), EBoneSpaces::ComponentSpace);
+		BodyMesh->RefreshBoneTransforms();
+	};
+
+	if (bCarriedPose)
+	{
+		// Relaxed dangling arms & legs while slung over the player's left shoulder (zero T-pose!)
+		AimBoneToward(FName("upperarm_l"), FName("lowerarm_l"), DownDir * 0.94f + LeftDir * 0.14f + ForwardDir * 0.12f);
+		AimBoneToward(FName("lowerarm_l"), FName("hand_l"),     DownDir * 0.96f + LeftDir * 0.08f + ForwardDir * 0.22f);
+		AimBoneToward(FName("upperarm_r"), FName("lowerarm_r"), DownDir * 0.94f + RightDir * 0.14f + ForwardDir * 0.12f);
+		AimBoneToward(FName("lowerarm_r"), FName("hand_r"),     DownDir * 0.96f + RightDir * 0.08f + ForwardDir * 0.22f);
+		AimBoneToward(FName("thigh_l"),    FName("calf_l"),     DownDir * 0.96f + LeftDir * 0.06f + ForwardDir * 0.18f);
+		AimBoneToward(FName("calf_l"),     FName("foot_l"),     DownDir * 0.92f + LeftDir * 0.05f - ForwardDir * 0.28f);
+		AimBoneToward(FName("thigh_r"),    FName("calf_r"),     DownDir * 0.96f + RightDir * 0.06f + ForwardDir * 0.14f);
+		AimBoneToward(FName("calf_r"),     FName("foot_r"),     DownDir * 0.92f + RightDir * 0.05f - ForwardDir * 0.24f);
+		return;
+	}
+
+	// 5 distinct natural dead limb poses (arms down/splayed/bent, legs relaxed — zero T-pose, zero shirt twist!)
+	switch (PoseIdx % 5)
+	{
+	case 0:
+		// Sprawled on back: arms relaxed down & slightly splayed, knees slightly parted
+		AimBoneToward(FName("upperarm_l"), FName("lowerarm_l"), DownDir * 0.88f + LeftDir * 0.34f);
+		AimBoneToward(FName("lowerarm_l"), FName("hand_l"),     DownDir * 0.92f + LeftDir * 0.22f + ForwardDir * 0.14f);
+		AimBoneToward(FName("upperarm_r"), FName("lowerarm_r"), DownDir * 0.90f + RightDir * 0.26f);
+		AimBoneToward(FName("lowerarm_r"), FName("hand_r"),     DownDir * 0.95f + RightDir * 0.12f + ForwardDir * 0.16f);
+		AimBoneToward(FName("thigh_l"),    FName("calf_l"),     DownDir * 0.97f + LeftDir * 0.14f);
+		AimBoneToward(FName("thigh_r"),    FName("calf_r"),     DownDir * 0.98f + RightDir * 0.10f);
+		break;
+
+	case 1:
+		// Face-down slump: left arm bent near head/side, right arm down along hip
+		AimBoneToward(FName("upperarm_l"), FName("lowerarm_l"), DownDir * 0.72f + LeftDir * 0.46f);
+		AimBoneToward(FName("lowerarm_l"), FName("hand_l"),     DownDir * 0.45f + LeftDir * 0.18f - ForwardDir * 0.22f);
+		AimBoneToward(FName("upperarm_r"), FName("lowerarm_r"), DownDir * 0.94f + RightDir * 0.18f);
+		AimBoneToward(FName("lowerarm_r"), FName("hand_r"),     DownDir * 0.96f + RightDir * 0.10f);
+		AimBoneToward(FName("thigh_l"),    FName("calf_l"),     DownDir * 0.96f + LeftDir * 0.16f);
+		AimBoneToward(FName("calf_l"),     FName("foot_l"),     DownDir * 0.92f + LeftDir * 0.10f - ForwardDir * 0.24f);
+		AimBoneToward(FName("thigh_r"),    FName("calf_r"),     DownDir * 0.98f + RightDir * 0.08f);
+		break;
+
+	case 2:
+		// Collapsed back: one arm across torso, other arm splayed out
+		AimBoneToward(FName("upperarm_l"), FName("lowerarm_l"), DownDir * 0.90f + LeftDir * 0.22f + ForwardDir * 0.18f);
+		AimBoneToward(FName("lowerarm_l"), FName("hand_l"),     DownDir * 0.65f + RightDir * 0.45f + ForwardDir * 0.28f);
+		AimBoneToward(FName("upperarm_r"), FName("lowerarm_r"), DownDir * 0.78f + RightDir * 0.44f);
+		AimBoneToward(FName("lowerarm_r"), FName("hand_r"),     DownDir * 0.86f + RightDir * 0.32f);
+		AimBoneToward(FName("thigh_l"),    FName("calf_l"),     DownDir * 0.95f + LeftDir * 0.18f + ForwardDir * 0.12f);
+		AimBoneToward(FName("calf_l"),     FName("foot_l"),     DownDir * 0.92f + LeftDir * 0.12f - ForwardDir * 0.18f);
+		AimBoneToward(FName("thigh_r"),    FName("calf_r"),     DownDir * 0.97f + RightDir * 0.12f);
+		break;
+
+	case 3:
+		// Curled slightly on left side
+		AimBoneToward(FName("upperarm_l"), FName("lowerarm_l"), DownDir * 0.88f + LeftDir * 0.22f + ForwardDir * 0.25f);
+		AimBoneToward(FName("lowerarm_l"), FName("hand_l"),     DownDir * 0.78f + ForwardDir * 0.42f);
+		AimBoneToward(FName("upperarm_r"), FName("lowerarm_r"), DownDir * 0.86f + LeftDir * 0.12f + ForwardDir * 0.34f);
+		AimBoneToward(FName("lowerarm_r"), FName("hand_r"),     DownDir * 0.75f + LeftDir * 0.20f + ForwardDir * 0.45f);
+		AimBoneToward(FName("thigh_l"),    FName("calf_l"),     DownDir * 0.90f + ForwardDir * 0.32f);
+		AimBoneToward(FName("calf_l"),     FName("foot_l"),     DownDir * 0.92f - ForwardDir * 0.28f);
+		AimBoneToward(FName("thigh_r"),    FName("calf_r"),     DownDir * 0.94f + ForwardDir * 0.22f);
+		AimBoneToward(FName("calf_r"),     FName("foot_r"),     DownDir * 0.94f - ForwardDir * 0.22f);
+		break;
+
+	case 4:
+	default:
+		// Curled slightly on right side
+		AimBoneToward(FName("upperarm_r"), FName("lowerarm_r"), DownDir * 0.88f + RightDir * 0.22f + ForwardDir * 0.25f);
+		AimBoneToward(FName("lowerarm_r"), FName("hand_r"),     DownDir * 0.78f + ForwardDir * 0.42f);
+		AimBoneToward(FName("upperarm_l"), FName("lowerarm_l"), DownDir * 0.86f + RightDir * 0.12f + ForwardDir * 0.34f);
+		AimBoneToward(FName("lowerarm_l"), FName("hand_l"),     DownDir * 0.75f + RightDir * 0.20f + ForwardDir * 0.45f);
+		AimBoneToward(FName("thigh_r"),    FName("calf_r"),     DownDir * 0.90f + ForwardDir * 0.32f);
+		AimBoneToward(FName("calf_r"),     FName("foot_r"),     DownDir * 0.92f - ForwardDir * 0.28f);
+		AimBoneToward(FName("thigh_l"),    FName("calf_l"),     DownDir * 0.94f + ForwardDir * 0.22f);
+		AimBoneToward(FName("calf_l"),     FName("foot_l"),     DownDir * 0.94f - ForwardDir * 0.22f);
+		break;
+	}
 }
 
 void ADeadCivilianBody::ApplyRandomDismemberment()
 {
-	if (!BodyMesh || !BodyMesh->GetSkeletalMeshAsset())
+	USkeletalMesh* SkelMesh = BodyMesh ? Cast<USkeletalMesh>(BodyMesh->GetSkinnedAsset()) : nullptr;
+	if (!BodyMesh || !SkelMesh)
 	{
 		return;
 	}
@@ -142,7 +281,7 @@ void ADeadCivilianBody::ApplyRandomDismemberment()
 
 	// Helper that hides SeverBone AND every descendant bone in its hierarchy so no floating
 	// hands/feet or stretched shoulder/hip spikes ever appear!
-	const FReferenceSkeleton& RefSkel = BodyMesh->GetSkeletalMeshAsset()->GetRefSkeleton();
+	const FReferenceSkeleton& RefSkel = SkelMesh->GetRefSkeleton();
 	auto HideBoneSubtree = [&](FName RootBoneName)
 	{
 		const int32 RootIdx = RefSkel.FindBoneIndex(RootBoneName);
@@ -391,9 +530,8 @@ void ADeadCivilianBody::PickUpToShoulder(USceneComponent* CameraComponent)
 		PickupBounds->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	}
 
-	// Keep clean undistorted reference pose while slung over the player's left shoulder
-	BodyMesh->Stop();
-	BodyMesh->RefreshBoneTransforms();
+	// Relaxed dangling limb pose while slung over the player's left shoulder (no T-pose, no shirt distortion)
+	ApplyNaturalLimbPose(LyingPoseIndex, true);
 
 	BodyMesh->SetCastShadow(false);
 

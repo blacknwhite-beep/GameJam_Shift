@@ -4,6 +4,7 @@
 #include "GameJam_Shift_2026.h"
 #include "GameFramework/Character.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/BoxComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/World.h"
 #include "CollisionQueryParams.h"
@@ -24,6 +25,8 @@
 #include "ShooterPlayerController.h"
 #include "InterWorld/GoldHUDWidget.h"
 #include "AudioDevice.h"
+#include "Sound/AmbientSound.h"
+#include "Components/AudioComponent.h"
 #include "Engine/LevelStreamingDynamic.h"
 #include "Misc/PackageName.h"
 #include "EngineUtils.h"
@@ -174,6 +177,205 @@ namespace
 
 		UE_LOG(LogGameJam_Shift_2026, Log, TEXT("UDimensionShiftSubsystem: Disabled collision on %d flower/foliage components at runtime."), DisabledCount);
 	}
+
+	/**
+	 * Forces every AmbientSound in the world to be clean 2D non-spatialized ambience at a gentle
+	 * comfortable volume, playing ONLY the active dimension's ambience (and softening during Start Menu)
+	 * so it never ear-rapes, never pans inconsistently when turning, and never cuts out at map edges.
+	 */
+	void UpdateDimensionAmbience(UWorld* World, EGameDimension ActiveDimension, bool bStartMenuActive)
+	{
+		if (!World)
+		{
+			return;
+		}
+
+		for (TActorIterator<AAmbientSound> It(World); It; ++It)
+		{
+			AAmbientSound* Amb = *It;
+			if (!IsValid(Amb))
+			{
+				continue;
+			}
+			UAudioComponent* AudioComp = Amb->GetAudioComponent();
+			if (!IsValid(AudioComp))
+			{
+				continue;
+			}
+
+			AudioComp->bAllowSpatialization = false;
+			AudioComp->bOverrideAttenuation = true;
+			AudioComp->bIsUISound = false;
+
+			const bool bIsFarmAmbience = (Amb->GetActorLocation().Z < -10000.0f);
+			const bool bShouldPlay = (ActiveDimension == EGameDimension::Farming) ? bIsFarmAmbience : !bIsFarmAmbience;
+
+			if (bStartMenuActive)
+			{
+				// Soft subtle ambience on the start menu — never loud, never pans when camera moves
+				AudioComp->SetVolumeMultiplier(bIsFarmAmbience ? 0.04f : 0.0f);
+				if (bIsFarmAmbience && !AudioComp->IsPlaying())
+				{
+					AudioComp->Play();
+				}
+				else if (!bIsFarmAmbience && AudioComp->IsPlaying())
+				{
+					AudioComp->Stop();
+				}
+			}
+			else if (bShouldPlay)
+			{
+				// Gentle, comfortable non-harsh levels (0.12 Farm wind, 0.10 Zombie ambience)
+				AudioComp->SetVolumeMultiplier(bIsFarmAmbience ? 0.12f : 0.10f);
+				if (!AudioComp->IsPlaying())
+				{
+					AudioComp->Play();
+				}
+			}
+			else
+			{
+				AudioComp->SetVolumeMultiplier(0.0f);
+				if (AudioComp->IsPlaying())
+				{
+					AudioComp->Stop();
+				}
+			}
+		}
+	}
+
+	/**
+	 * Guarantees Hay Bales, Silos, and Trees are solid (BlockAll + QueryAndPhysics) in BOTH Farm
+	 * and Combat worlds, and spawns 4 invisible solid perimeter boundary walls around each
+	 * dimension's terrain edges so the player can never walk or fall off the map.
+	 */
+	void EnforceWorldCollisionsAndPerimeterBounds(UWorld* World)
+	{
+		if (!World)
+		{
+			return;
+		}
+
+		bool bHasFarmBounds = false;
+		bool bHasCombatBounds = false;
+		FVector FarmOrigin = FVector::ZeroVector;
+		FVector FarmExtent = FVector::ZeroVector;
+		FVector CombatOrigin = FVector::ZeroVector;
+		FVector CombatExtent = FVector::ZeroVector;
+		bool bFarmWallsAlreadyExist = false;
+		bool bCombatWallsAlreadyExist = false;
+
+		int32 SolidPropsFixed = 0;
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			AActor* Actor = *It;
+			if (!IsValid(Actor))
+			{
+				continue;
+			}
+
+			if (Actor->ActorHasTag(FName("WorldBoundaryWalls")))
+			{
+				if (Actor->GetActorLocation().Z < -10000.0f) { bFarmWallsAlreadyExist = true; }
+				else { bCombatWallsAlreadyExist = true; }
+				continue;
+			}
+
+			const FString ActorNameLow = Actor->GetName().ToLower();
+			TInlineComponentArray<UStaticMeshComponent*> MeshComps(Actor);
+			for (UStaticMeshComponent* Comp : MeshComps)
+			{
+				if (!IsValid(Comp) || !Comp->GetStaticMesh())
+				{
+					continue;
+				}
+				const FString MeshNameLow = Comp->GetStaticMesh()->GetName().ToLower();
+
+				if (MeshNameLow.Contains(TEXT("farmterrain")) || ActorNameLow.Contains(TEXT("farmterrain")) ||
+					ActorNameLow.Contains(TEXT("combat_ground_asphalt")))
+				{
+					FVector Origin, Extent;
+					Actor->GetActorBounds(false, Origin, Extent);
+					if (Origin.Z < -10000.0f)
+					{
+						FarmOrigin = Origin;
+						FarmExtent = Extent;
+						bHasFarmBounds = true;
+					}
+					else
+					{
+						CombatOrigin = Origin;
+						CombatExtent = Extent;
+						bHasCombatBounds = true;
+					}
+				}
+
+				if (MeshNameLow.Contains(TEXT("hay")) || ActorNameLow.Contains(TEXT("hay")) ||
+					MeshNameLow.Contains(TEXT("bale")) || ActorNameLow.Contains(TEXT("bale")) ||
+					MeshNameLow.Contains(TEXT("silo")) || ActorNameLow.Contains(TEXT("silo")) ||
+					MeshNameLow.Contains(TEXT("tree")))
+				{
+					Comp->SetCollisionProfileName(TEXT("BlockAll"));
+					Comp->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+					++SolidPropsFixed;
+				}
+			}
+		}
+
+		auto SpawnPerimeterWalls = [&](const FVector& Origin, const FVector& Extent)
+		{
+			const float Inset = 140.0f;
+			const float HalfX = FMath::Max(1200.0f, Extent.X - Inset);
+			const float HalfY = FMath::Max(1200.0f, Extent.Y - Inset);
+			const float WallHalfThick = 100.0f;
+			const float WallHalfHeight = 1400.0f;
+			const float WallZ = Origin.Z + 800.0f;
+
+			FActorSpawnParameters SpawnParams;
+			SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			AActor* BoundsActor = World->SpawnActor<AActor>(AActor::StaticClass(), FVector(Origin.X, Origin.Y, WallZ), FRotator::ZeroRotator, SpawnParams);
+			if (!BoundsActor)
+			{
+				return;
+			}
+			BoundsActor->Tags.Add(FName("WorldBoundaryWalls"));
+
+			USceneComponent* Root = NewObject<USceneComponent>(BoundsActor, TEXT("BoundsRoot"));
+			BoundsActor->SetRootComponent(Root);
+			Root->RegisterComponent();
+
+			auto AddWall = [&](const TCHAR* Name, const FVector& RelLoc, const FVector& BoxExtent)
+			{
+				UBoxComponent* Wall = NewObject<UBoxComponent>(BoundsActor, Name);
+				Wall->SetupAttachment(Root);
+				Wall->SetRelativeLocation(RelLoc);
+				Wall->SetBoxExtent(BoxExtent);
+				Wall->SetCollisionProfileName(TEXT("BlockAll"));
+				Wall->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+				Wall->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
+				Wall->SetHiddenInGame(true);
+				Wall->SetCanEverAffectNavigation(false);
+				Wall->RegisterComponent();
+			};
+
+			AddWall(TEXT("NorthWall"), FVector(0.0f,  HalfY, 0.0f), FVector(HalfX + 200.0f, WallHalfThick, WallHalfHeight));
+			AddWall(TEXT("SouthWall"), FVector(0.0f, -HalfY, 0.0f), FVector(HalfX + 200.0f, WallHalfThick, WallHalfHeight));
+			AddWall(TEXT("EastWall"),  FVector( HalfX, 0.0f, 0.0f), FVector(WallHalfThick, HalfY + 200.0f, WallHalfHeight));
+			AddWall(TEXT("WestWall"),  FVector(-HalfX, 0.0f, 0.0f), FVector(WallHalfThick, HalfY + 200.0f, WallHalfHeight));
+		};
+
+		if (bHasFarmBounds && !bFarmWallsAlreadyExist)
+		{
+			SpawnPerimeterWalls(FarmOrigin, FarmExtent);
+		}
+		if (bHasCombatBounds && !bCombatWallsAlreadyExist)
+		{
+			SpawnPerimeterWalls(CombatOrigin, CombatExtent);
+		}
+
+		UE_LOG(LogGameJam_Shift_2026, Log,
+			TEXT("UDimensionShiftSubsystem: Enforced solid collisions on %d hay/silo/tree comps and perimeter bounds (Farm=%d, Combat=%d)."),
+			SolidPropsFixed, bHasFarmBounds ? 1 : 0, bHasCombatBounds ? 1 : 0);
+	}
 }
 
 UDimensionShiftSubsystem::UDimensionShiftSubsystem()
@@ -243,15 +445,30 @@ void UDimensionShiftSubsystem::HandleFarmLevelShown()
 				UE_LOG(LogGameJam_Shift_2026, Log, TEXT("UDimensionShiftSubsystem: Spawned ABarnShopActor at Barn entrance."));
 			}
 
-			// Ensure the farmhouse (with its interactive bed) exists beside the Barn
-			TArray<AActor*> Houses;
-			UGameplayStatics::GetAllActorsOfClass(World, AFarmHouseActor::StaticClass(), Houses);
-			if (Houses.Num() == 0)
+			// Ensure the farmhouse (with its bedroom/bed) exists beside the Barn in BOTH Farm and Combat worlds
+			bool bHasFarmHouse = false;
+			bool bHasCombatHouse = false;
+			for (TActorIterator<AFarmHouseActor> It(World); It; ++It)
+			{
+				if (IsValid(*It))
+				{
+					if (It->GetActorLocation().Z < -10000.0f) { bHasFarmHouse = true; }
+					else { bHasCombatHouse = true; }
+				}
+			}
+			if (!bHasFarmHouse)
 			{
 				FActorSpawnParameters Params;
 				Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 				World->SpawnActor<AFarmHouseActor>(AFarmHouseActor::StaticClass(), FarmWorldOffset + FVector(-1950.0f, -3150.0f, 0.0f), FRotator::ZeroRotator, Params);
-				UE_LOG(LogGameJam_Shift_2026, Log, TEXT("UDimensionShiftSubsystem: Spawned AFarmHouseActor beside the Barn."));
+				UE_LOG(LogGameJam_Shift_2026, Log, TEXT("UDimensionShiftSubsystem: Spawned Farm AFarmHouseActor beside the Barn."));
+			}
+			if (!bHasCombatHouse)
+			{
+				FActorSpawnParameters Params;
+				Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+				World->SpawnActor<AFarmHouseActor>(AFarmHouseActor::StaticClass(), FVector(-1950.0f, -3150.0f, 0.0f), FRotator::ZeroRotator, Params);
+				UE_LOG(LogGameJam_Shift_2026, Log, TEXT("UDimensionShiftSubsystem: Spawned Combat mirror AFarmHouseActor so the bedroom persists at night."));
 			}
 
 			// Ensure the true 6ft carved grave pit exists behind the back wall of the Red Barn
@@ -269,6 +486,7 @@ void UDimensionShiftSubsystem::HandleFarmLevelShown()
 			}
 
 			DisableFoliageCollisionInWorld(World);
+			EnforceWorldCollisionsAndPerimeterBounds(World);
 			SyncFarmPlotsToCombat(World);
 			SyncLandminesToCombat(World);
 		}
@@ -556,6 +774,8 @@ void UDimensionShiftSubsystem::ApplyDimensionLighting(UWorld* World, EGameDimens
 			}
 		}
 	}
+
+	UpdateDimensionAmbience(World, Dimension, bIsStartMenuActive);
 }
 
 void UDimensionShiftSubsystem::Initialize(FSubsystemCollectionBase& Collection)
@@ -950,9 +1170,17 @@ bool UDimensionShiftSubsystem::RequestShift(ACharacter* PlayerCharacter)
 	if (bReturningToBed)
 	{
 		AFarmBedActor* ReturnBed = LastSleptBed.Get();
-		if (!ReturnBed)
+		if (!ReturnBed || ReturnBed->GetActorLocation().Z >= -10000.0f)
 		{
-			ReturnBed = Cast<AFarmBedActor>(UGameplayStatics::GetActorOfClass(World, AFarmBedActor::StaticClass()));
+			ReturnBed = nullptr;
+			for (TActorIterator<AFarmBedActor> It(World); It; ++It)
+			{
+				if (IsValid(*It) && It->GetActorLocation().Z < -10000.0f)
+				{
+					ReturnBed = *It;
+					break;
+				}
+			}
 		}
 		if (AShooterCharacter* ShooterChar = Cast<AShooterCharacter>(PlayerCharacter))
 		{
@@ -1192,7 +1420,24 @@ void UDimensionShiftSubsystem::ResetSession()
 
 void UDimensionShiftSubsystem::TickDayNightClock(UWorld* World, float DeltaTime)
 {
-	if (!World || bIsStartMenuActive || DeltaTime <= 0.0f)
+	if (!World)
+	{
+		return;
+	}
+
+	// Keep 2D ambience immediately synced whenever Start Menu opens/closes or dimension changes
+	static TWeakObjectPtr<UWorld> LastAmbienceWorld;
+	static bool bLastAmbienceMenuState = false;
+	static EGameDimension LastAmbienceDim = EGameDimension::Combat;
+	if (LastAmbienceWorld.Get() != World || bLastAmbienceMenuState != bIsStartMenuActive || LastAmbienceDim != CurrentDimension)
+	{
+		LastAmbienceWorld = World;
+		bLastAmbienceMenuState = bIsStartMenuActive;
+		LastAmbienceDim = CurrentDimension;
+		UpdateDimensionAmbience(World, CurrentDimension, bIsStartMenuActive);
+	}
+
+	if (bIsStartMenuActive || DeltaTime <= 0.0f)
 	{
 		return;
 	}

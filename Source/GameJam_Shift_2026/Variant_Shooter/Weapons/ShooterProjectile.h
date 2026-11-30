@@ -87,6 +87,14 @@ public:
 	/** Sets the barrel location used as the visual tracer's start point. */
 	void SetTracerStartLocation(const FVector& MuzzleLocation);
 
+	bool IsExplosiveProjectile() const { return bExplodeOnHit; }
+	float GetHitDamage() const { return HitDamage; }
+	TSubclassOf<UDamageType> GetHitDamageType() const { return HitDamageType; }
+	float GetPhysicsForce() const { return PhysicsForce; }
+	float GetNoiseLoudness() const { return NoiseLoudness; }
+	float GetNoiseRange() const { return NoiseRange; }
+	FName GetNoiseTag() const { return NoiseTag; }
+
 protected:
 	
 	/** Gameplay initialization */

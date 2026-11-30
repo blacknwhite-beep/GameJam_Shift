@@ -7,7 +7,7 @@
 #include "DeadCivilianBody.generated.h"
 
 class USceneComponent;
-class USkeletalMeshComponent;
+class UPoseableMeshComponent;
 class UBoxComponent;
 class UStaticMeshComponent;
 
@@ -48,7 +48,7 @@ private:
 	TObjectPtr<USceneComponent> RootScene;
 
 	UPROPERTY(VisibleAnywhere, Category = "Corpse")
-	TObjectPtr<USkeletalMeshComponent> BodyMesh;
+	TObjectPtr<UPoseableMeshComponent> BodyMesh;
 
 	UPROPERTY(VisibleAnywhere, Category = "Corpse")
 	TObjectPtr<UBoxComponent> PickupBounds;
@@ -66,6 +66,7 @@ private:
 	TSet<FName> SeveredBones;
 
 	void ApplyLyingPose(int32 PoseIdx);
+	void ApplyNaturalLimbPose(int32 PoseIdx, bool bCarriedPose);
 	void ApplyRandomDismemberment();
 	void AttachStumpCap(FName ParentBone, bool bIsHead);
 	void SpawnBulletHoleMarkers();

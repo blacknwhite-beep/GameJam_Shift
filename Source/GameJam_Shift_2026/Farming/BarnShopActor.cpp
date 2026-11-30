@@ -64,6 +64,18 @@ void ABarnShopActor::BeginPlay()
 	}
 }
 
+void ABarnShopActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	// Remove the overlay while its world/player context is still valid so its open count is released.
+	if (ActiveShopWidget && ActiveShopWidget->IsInViewport())
+	{
+		ActiveShopWidget->RemoveFromParent();
+	}
+	ActiveShopWidget = nullptr;
+
+	Super::EndPlay(EndPlayReason);
+}
+
 void ABarnShopActor::OnOverlapBegin(UPrimitiveComponent* OverlappedComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
 {
 	if (APawn* Pawn = Cast<APawn>(OtherActor))
@@ -110,7 +122,7 @@ void ABarnShopActor::OpenBarnShop(APlayerController* PC)
 		}
 		ActiveShopWidget->SetVisibility(ESlateVisibility::Visible);
 		PC->SetShowMouseCursor(true);
-		FInputModeGameAndUI Mode;
+		FInputModeUIOnly Mode;
 		Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
 		Mode.SetWidgetToFocus(ActiveShopWidget->TakeWidget());
 		PC->SetInputMode(Mode);

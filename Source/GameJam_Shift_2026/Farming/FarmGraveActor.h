@@ -63,6 +63,13 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Grave")
 	TObjectPtr<UBoxComponent> GraveInteractBounds;
 
+	/**
+	 * Invisible pawn-only safety grate just below the grave rim. Pawns can walk over it and
+	 * back out, while visibility traces and dumped civilian bodies pass through unaffected.
+	 */
+	UPROPERTY(VisibleAnywhere, Category = "Grave")
+	TObjectPtr<UBoxComponent> PawnSafetyFloor;
+
 	/** Bodies currently stacked inside the grave pit (max 6). */
 	UPROPERTY()
 	TArray<TObjectPtr<ADeadCivilianBody>> DumpedBodies;

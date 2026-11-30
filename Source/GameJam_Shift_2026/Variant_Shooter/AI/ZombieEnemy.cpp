@@ -36,10 +36,26 @@ AZombieEnemy::AZombieEnemy()
 	if (UCapsuleComponent* Cap = GetCapsuleComponent())
 	{
 		Cap->SetCapsuleSize(34.0f, 90.0f);
+		// The capsule is for movement/AI only. Bullet and visibility traces must reach the
+		// actual skeletal mesh so shots beside/above the head cannot hit an oversized capsule.
+		Cap->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
+		Cap->SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Ignore);
 		if (UCameraComponent* FPCam = GetFirstPersonCameraComponent())
 		{
 			FPCam->SetupAttachment(Cap);
 		}
+	}
+
+	if (USkeletalMeshComponent* SkelMesh = GetMesh())
+	{
+		// Query-only mesh collision keeps movement on the capsule while giving projectiles
+		// and visibility traces the real per-bone hit surface. Ragdoll death replaces this
+		// profile with the full physics ragdoll profile later.
+		SkelMesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+		SkelMesh->SetCollisionObjectType(ECC_PhysicsBody);
+		SkelMesh->SetCollisionResponseToAllChannels(ECR_Ignore);
+		SkelMesh->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+		SkelMesh->SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Block);
 	}
 
 	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
@@ -985,66 +1001,142 @@ void AZombieEnemy::ApplyBulletWound(const FVector& WorldHitLocation, const FVect
 void AZombieEnemy::TryDismemberAtHit(const FVector& WorldHitLocation, const FVector& ShotDirection)
 {
 	USkeletalMeshComponent* SkelMesh = GetMesh();
-	if (!SkelMesh || bIsDead)
+	if (!SkelMesh || bIsDead || WorldHitLocation.ContainsNaN())
 	{
 		return;
 	}
 
 	const FVector Dir = ShotDirection.GetSafeNormal();
-	const FVector RayStart = WorldHitLocation - Dir * 25.0f;
-	const FVector RayEnd = WorldHitLocation + Dir * 130.0f;
+	if (Dir.IsZero())
+	{
+		return;
+	}
+
+	// Recover the exact bone from the real skeletal mesh. The projectile API only passes
+	// location/direction, so a short complex trace around the impact supplies Hit.BoneName.
+	const FVector RayStart = WorldHitLocation - Dir * 8.0f;
+	const FVector RayEnd = WorldHitLocation + Dir * 24.0f;
+	FHitResult BoneHit;
+	FCollisionQueryParams BoneTraceParams(SCENE_QUERY_STAT(ZombieBoneTrace), true);
+	const bool bTracedMesh = SkelMesh->LineTraceComponent(BoneHit, RayStart, RayEnd, BoneTraceParams);
+
+	enum class EHitZone : uint8
+	{
+		None,
+		Head,
+		LeftArm,
+		RightArm,
+		LeftLeg,
+		RightLeg
+	};
+
+	auto ClassifyBone = [](FName Bone) -> EHitZone
+	{
+		if (Bone.IsNone())
+		{
+			return EHitZone::None;
+		}
+		const FString Name = Bone.ToString();
+		if (Name == TEXT("Zombie_Head") || Name == TEXT("Zombie_Neck") ||
+			Name == TEXT("head") || Name == TEXT("neck_01"))
+		{
+			return EHitZone::Head;
+		}
+		if (Name == TEXT("Zombie_LeftArm") || Name == TEXT("Zombie_LeftForeArm") ||
+			Name == TEXT("Zombie_LeftHand") || Name == TEXT("Zombie_LeftShoulder"))
+		{
+			return EHitZone::LeftArm;
+		}
+		if (Name == TEXT("Zombie_RightArm") || Name == TEXT("Zombie_RightForeArm") ||
+			Name == TEXT("Zombie_RightHand") || Name == TEXT("Zombie_RightShoulder"))
+		{
+			return EHitZone::RightArm;
+		}
+		if (Name == TEXT("Zombie_LeftUpLeg") || Name == TEXT("Zombie_LeftLeg") ||
+			Name == TEXT("Zombie_LeftFoot"))
+		{
+			return EHitZone::LeftLeg;
+		}
+		if (Name == TEXT("Zombie_RightUpLeg") || Name == TEXT("Zombie_RightLeg") ||
+			Name == TEXT("Zombie_RightFoot"))
+		{
+			return EHitZone::RightLeg;
+		}
+		return EHitZone::None;
+	};
 
 	struct FLimbCandidate
 	{
 		FName QueryBone;
 		FName SeverBone;
 		FName StumpBone;
-		float MaxDist;
+		EHitZone Zone;
 		bool bIsHead;
 		bool bIsLeg;
 		bool* bAlreadySevered;
 	};
 
 	const FLimbCandidate Candidates[] = {
-		// Headshot (instant decapitation + kill)
-		{ FName("Zombie_Head"),          FName("Zombie_Head"),          FName("Zombie_Neck"),          28.0f, true,  false, &bHeadSevered },
-		// Left Arm
-		{ FName("Zombie_LeftForeArm"),   FName("Zombie_LeftForeArm"),   FName("Zombie_LeftArm"),       28.0f, false, false, &bLeftArmSevered },
-		{ FName("Zombie_LeftHand"),      FName("Zombie_LeftForeArm"),   FName("Zombie_LeftArm"),       28.0f, false, false, &bLeftArmSevered },
-		{ FName("Zombie_LeftArm"),       FName("Zombie_LeftArm"),       FName("Zombie_LeftShoulder"),  28.0f, false, false, &bLeftArmSevered },
-		// Right Arm
-		{ FName("Zombie_RightForeArm"),  FName("Zombie_RightForeArm"),  FName("Zombie_RightArm"),      28.0f, false, false, &bRightArmSevered },
-		{ FName("Zombie_RightHand"),     FName("Zombie_RightForeArm"),  FName("Zombie_RightArm"),      28.0f, false, false, &bRightArmSevered },
-		{ FName("Zombie_RightArm"),      FName("Zombie_RightArm"),      FName("Zombie_RightShoulder"), 28.0f, false, false, &bRightArmSevered },
-		// Left Leg (-> crawling!)
-		{ FName("Zombie_LeftLeg"),       FName("Zombie_LeftLeg"),       FName("Zombie_LeftUpLeg"),     32.0f, false, true,  &bLeftLegSevered },
-		{ FName("Zombie_LeftFoot"),      FName("Zombie_LeftLeg"),       FName("Zombie_LeftUpLeg"),     32.0f, false, true,  &bLeftLegSevered },
-		{ FName("Zombie_LeftUpLeg"),     FName("Zombie_LeftUpLeg"),     FName("Zombie_Spine"),         30.0f, false, true,  &bLeftLegSevered },
-		// Right Leg (-> crawling!)
-		{ FName("Zombie_RightLeg"),      FName("Zombie_RightLeg"),      FName("Zombie_RightUpLeg"),    32.0f, false, true,  &bRightLegSevered },
-		{ FName("Zombie_RightFoot"),     FName("Zombie_RightLeg"),      FName("Zombie_RightUpLeg"),    32.0f, false, true,  &bRightLegSevered },
-		{ FName("Zombie_RightUpLeg"),    FName("Zombie_RightUpLeg"),    FName("Zombie_Spine"),         30.0f, false, true,  &bRightLegSevered },
+		{ FName("Zombie_Head"),          FName("Zombie_Head"),          FName("Zombie_Neck"),          EHitZone::Head,     true,  false, &bHeadSevered },
+		{ FName("Zombie_Neck"),          FName("Zombie_Head"),          FName("Zombie_Neck"),          EHitZone::Head,     true,  false, &bHeadSevered },
+		{ FName("Zombie_LeftShoulder"),  FName("Zombie_LeftArm"),       FName("Zombie_LeftShoulder"),  EHitZone::LeftArm,  false, false, &bLeftArmSevered },
+		{ FName("Zombie_LeftArm"),       FName("Zombie_LeftArm"),       FName("Zombie_LeftShoulder"),  EHitZone::LeftArm,  false, false, &bLeftArmSevered },
+		{ FName("Zombie_LeftForeArm"),   FName("Zombie_LeftForeArm"),   FName("Zombie_LeftArm"),       EHitZone::LeftArm,  false, false, &bLeftArmSevered },
+		{ FName("Zombie_LeftHand"),      FName("Zombie_LeftForeArm"),   FName("Zombie_LeftArm"),       EHitZone::LeftArm,  false, false, &bLeftArmSevered },
+		{ FName("Zombie_RightShoulder"), FName("Zombie_RightArm"),      FName("Zombie_RightShoulder"), EHitZone::RightArm, false, false, &bRightArmSevered },
+		{ FName("Zombie_RightArm"),      FName("Zombie_RightArm"),      FName("Zombie_RightShoulder"), EHitZone::RightArm, false, false, &bRightArmSevered },
+		{ FName("Zombie_RightForeArm"),  FName("Zombie_RightForeArm"),  FName("Zombie_RightArm"),      EHitZone::RightArm, false, false, &bRightArmSevered },
+		{ FName("Zombie_RightHand"),     FName("Zombie_RightForeArm"),  FName("Zombie_RightArm"),      EHitZone::RightArm, false, false, &bRightArmSevered },
+		{ FName("Zombie_LeftUpLeg"),     FName("Zombie_LeftUpLeg"),     FName("Zombie_Spine"),         EHitZone::LeftLeg,  false, true,  &bLeftLegSevered },
+		{ FName("Zombie_LeftLeg"),       FName("Zombie_LeftLeg"),       FName("Zombie_LeftUpLeg"),     EHitZone::LeftLeg,  false, true,  &bLeftLegSevered },
+		{ FName("Zombie_LeftFoot"),      FName("Zombie_LeftLeg"),       FName("Zombie_LeftUpLeg"),     EHitZone::LeftLeg,  false, true,  &bLeftLegSevered },
+		{ FName("Zombie_RightUpLeg"),    FName("Zombie_RightUpLeg"),    FName("Zombie_Spine"),        EHitZone::RightLeg, false, true,  &bRightLegSevered },
+		{ FName("Zombie_RightLeg"),      FName("Zombie_RightLeg"),      FName("Zombie_RightUpLeg"),    EHitZone::RightLeg, false, true,  &bRightLegSevered },
+		{ FName("Zombie_RightFoot"),     FName("Zombie_RightLeg"),      FName("Zombie_RightUpLeg"),    EHitZone::RightLeg, false, true,  &bRightLegSevered },
 	};
 
 	const FLimbCandidate* BestMatch = nullptr;
-	float BestDist = FLT_MAX;
+	const EHitZone TracedZone = bTracedMesh ? ClassifyBone(BoneHit.BoneName) : EHitZone::None;
 
-	for (const FLimbCandidate& C : Candidates)
+	if (bTracedMesh && !BoneHit.BoneName.IsNone())
 	{
-		if (*C.bAlreadySevered)
+		// A valid bone name is authoritative. Torso/pelvis/unknown bones deliberately map to
+		// None and stop here: torso hits never fall through to a nearby limb candidate.
+		if (TracedZone == EHitZone::None)
 		{
-			continue;
+			return;
 		}
-		if (SkelMesh->GetBoneIndex(C.QueryBone) == INDEX_NONE)
+
+		for (const FLimbCandidate& C : Candidates)
 		{
-			continue;
+			if (C.Zone == TracedZone && C.QueryBone == BoneHit.BoneName && !*C.bAlreadySevered &&
+				SkelMesh->GetBoneIndex(C.QueryBone) != INDEX_NONE)
+			{
+				BestMatch = &C;
+				break;
+			}
 		}
-		const FVector BoneLoc = SkelMesh->GetBoneLocation(C.QueryBone);
-		const float Dist = FMath::PointDistToSegment(BoneLoc, RayStart, RayEnd);
-		if (Dist <= C.MaxDist && Dist < BestDist)
+	}
+	else
+	{
+		// Fallback only when the trace supplied no usable bone. Require the impact to be tight
+		// to both the bone and the shot ray; head/neck <=24 cm, arms/legs <=22 cm.
+		float BestDist = FLT_MAX;
+		for (const FLimbCandidate& C : Candidates)
 		{
-			BestDist = Dist;
-			BestMatch = &C;
+			if (*C.bAlreadySevered || SkelMesh->GetBoneIndex(C.QueryBone) == INDEX_NONE)
+			{
+				continue;
+			}
+			const float MaxDist = C.bIsHead ? 24.0f : 22.0f;
+			const FVector BoneLoc = SkelMesh->GetBoneLocation(C.QueryBone);
+			const float DistToImpact = FVector::Dist(WorldHitLocation, BoneLoc);
+			const float DistToRay = FMath::PointDistToSegment(BoneLoc, RayStart, RayEnd);
+			if (DistToImpact <= MaxDist && DistToRay <= MaxDist && DistToImpact < BestDist)
+			{
+				BestDist = DistToImpact;
+				BestMatch = &C;
+			}
 		}
 	}
 
@@ -1060,7 +1152,8 @@ void AZombieEnemy::TryDismemberAtHit(const FVector& WorldHitLocation, const FVec
 void AZombieEnemy::DismemberLimb(FName SeverBone, FName StumpSocketBone, bool bIsHead, bool bIsLeg, const FVector& ShotDirection)
 {
 	USkeletalMeshComponent* SkelMesh = GetMesh();
-	if (!SkelMesh)
+	if (!SkelMesh || SkelMesh->GetBoneIndex(SeverBone) == INDEX_NONE ||
+		SkelMesh->GetBoneIndex(StumpSocketBone) == INDEX_NONE)
 	{
 		return;
 	}

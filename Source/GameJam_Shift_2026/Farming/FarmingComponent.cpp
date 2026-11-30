@@ -3,7 +3,15 @@
 #include "FarmingComponent.h"
 #include "FarmPlotBase.h"
 #include "FarmingHUDWidgets.h"
+#include "FarmHouseActor.h"
+#include "FarmBedActor.h"
+#include "BarnShopActor.h"
+#include "FarmGraveActor.h"
+#include "Dimension/DimensionShiftSubsystem.h"
 #include "InterWorldBridge.h"
+#include "Engine/GameInstance.h"
+#include "EngineUtils.h"
+#include "GameFramework/PhysicsVolume.h"
 #include "Inventory/TarkovInventoryComponent.h"
 #include "GameJam_Shift_2026.h"
 #include "GameFramework/Pawn.h"
@@ -499,7 +507,16 @@ void UFarmingComponent::UpdatePlotPreviewTransform()
 		Params
 	);
 
-	bPlacementValid = bHitGround && (GetOwner()->GetActorLocation().Z < -10000.0f);
+	FString RejectReason;
+	if (bHitGround)
+	{
+		bPlacementValid = IsValidPlotPlacementLocation(GroundHit.ImpactPoint, GroundHit, RejectReason);
+	}
+	else
+	{
+		bPlacementValid = false;
+	}
+
 	const FVector FinalLoc = bHitGround
 		? GroundHit.ImpactPoint
 		: FVector(DesiredXY.X, DesiredXY.Y, GetOwner()->GetActorLocation().Z - 88.0f);
@@ -517,7 +534,8 @@ void UFarmingComponent::UpdatePlotPreviewTransform()
 
 bool UFarmingComponent::ConfirmPlotPlacement()
 {
-	if (!bIsPlacingPlot || !bPlacementValid || !PlotPreviewActor || !GetWorld())
+	UWorld* World = GetWorld();
+	if (!bIsPlacingPlot || !PlotPreviewActor || !World)
 	{
 		return false;
 	}
@@ -525,32 +543,76 @@ bool UFarmingComponent::ConfirmPlotPlacement()
 	const FVector SpawnLoc = PlotPreviewActor->GetActorLocation();
 	const FRotator SpawnRot = PlotPreviewActor->GetActorRotation();
 
+	// Re-validate at confirm time so an invalid spot can never spawn a plot or consume the item.
+	FHitResult ConfirmGroundHit;
+	FCollisionQueryParams ConfirmParams(SCENE_QUERY_STAT(PlotConfirmGround), false);
+	ConfirmParams.AddIgnoredActor(GetOwner());
+	ConfirmParams.AddIgnoredActor(PlotPreviewActor);
+	const bool bConfirmGroundHit = World->LineTraceSingleByChannel(
+		ConfirmGroundHit,
+		SpawnLoc + FVector(0.0f, 0.0f, 200.0f),
+		SpawnLoc - FVector(0.0f, 0.0f, 200.0f),
+		ECC_WorldStatic,
+		ConfirmParams);
+
+	FString RejectReason;
+	if (!bConfirmGroundHit || !IsValidPlotPlacementLocation(SpawnLoc, ConfirmGroundHit, RejectReason))
+	{
+		if (RejectReason.IsEmpty())
+		{
+			RejectReason = TEXT("Invalid plot placement location.");
+		}
+		if (UGameInstance* GI = World->GetGameInstance())
+		{
+			if (UDimensionShiftSubsystem* Sub = GI->GetSubsystem<UDimensionShiftSubsystem>())
+			{
+				Sub->ShowCenterMessage(RejectReason, 3.0f, FLinearColor(1.0f, 0.35f, 0.30f, 1.0f));
+				return false;
+			}
+		}
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(9126, 3.0f, FColor::Red, RejectReason);
+		}
+		return false;
+	}
+
 	FActorSpawnParameters Params;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	AFarmPlotBase* NewPlot = GetWorld()->SpawnActor<AFarmPlotBase>(AFarmPlotBase::StaticClass(), SpawnLoc, SpawnRot, Params);
-	if (NewPlot)
+	AFarmPlotBase* NewPlot = World->SpawnActor<AFarmPlotBase>(AFarmPlotBase::StaticClass(), SpawnLoc, SpawnRot, Params);
+	if (!NewPlot)
 	{
-		if (UStaticMesh* MoundMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Dev_Blueprint/Crops/Meshes/SM_Crop_DirtMound.SM_Crop_DirtMound")))
+		if (UGameInstance* GI = World->GetGameInstance())
 		{
-			if (NewPlot->SoilMesh)
+			if (UDimensionShiftSubsystem* Sub = GI->GetSubsystem<UDimensionShiftSubsystem>())
 			{
-				NewPlot->SoilMesh->SetStaticMesh(MoundMesh);
-				NewPlot->SoilMesh->SetRelativeLocation(FVector::ZeroVector);
-				NewPlot->SoilMesh->SetRelativeScale3D(FVector::OneVector);
+				Sub->ShowCenterMessage(TEXT("Could not place Farm Plot here."), 2.5f, FLinearColor(1.0f, 0.35f, 0.30f, 1.0f));
 			}
 		}
-		if (UMaterialInterface* DryMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Dev_Blueprint/Crops/Materials/MI_Crop_DirtDry.MI_Crop_DirtDry")))
+		CancelPlotPlacement();
+		return false;
+	}
+
+	if (UStaticMesh* MoundMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Dev_Blueprint/Crops/Meshes/SM_Crop_DirtMound.SM_Crop_DirtMound")))
+	{
+		if (NewPlot->SoilMesh)
 		{
-			NewPlot->DrySoilMaterial = DryMat;
-			if (NewPlot->SoilMesh)
-			{
-				NewPlot->SoilMesh->SetMaterial(0, DryMat);
-			}
+			NewPlot->SoilMesh->SetStaticMesh(MoundMesh);
+			NewPlot->SoilMesh->SetRelativeLocation(FVector::ZeroVector);
+			NewPlot->SoilMesh->SetRelativeScale3D(FVector::OneVector);
 		}
-		if (UMaterialInterface* WetMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Dev_Blueprint/Crops/Materials/MI_Crop_DirtWet.MI_Crop_DirtWet")))
+	}
+	if (UMaterialInterface* DryMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Dev_Blueprint/Crops/Materials/MI_Crop_DirtDry.MI_Crop_DirtDry")))
+	{
+		NewPlot->DrySoilMaterial = DryMat;
+		if (NewPlot->SoilMesh)
 		{
-			NewPlot->WetSoilMaterial = WetMat;
+			NewPlot->SoilMesh->SetMaterial(0, DryMat);
 		}
+	}
+	if (UMaterialInterface* WetMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Dev_Blueprint/Crops/Materials/MI_Crop_DirtWet.MI_Crop_DirtWet")))
+	{
+		NewPlot->WetSoilMaterial = WetMat;
 	}
 
 	// Remove the consumed "Farm Plot" item from Tarkov Backpack
@@ -568,6 +630,174 @@ bool UFarmingComponent::ConfirmPlotPlacement()
 	{
 		GEngine->AddOnScreenDebugMessage(9125, 3.0f, FColor::Green, TEXT(">>> [FARM] New Farm Plot placed!"));
 	}
+	return true;
+}
+
+bool UFarmingComponent::IsValidPlotPlacementLocation(const FVector& Location, const FHitResult& GroundHit, FString& OutRejectReason) const
+{
+	OutRejectReason.Reset();
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		OutRejectReason = TEXT("No world context for plot placement.");
+		return false;
+	}
+
+	// 1. Must be in the Farm world.
+	if (!(Location.Z < -10000.0f))
+	{
+		OutRejectReason = TEXT("Farm plots can only be placed in the Farm world.");
+		return false;
+	}
+
+	// 2. Must have a valid ground hit.
+	if (!GroundHit.bBlockingHit)
+	{
+		OutRejectReason = TEXT("No valid ground under the placement spot.");
+		return false;
+	}
+
+	AActor* GroundActor = GroundHit.GetActor();
+	UPrimitiveComponent* GroundComp = GroundHit.GetComponent();
+
+	// Explicitly reject known indoor/structure actors.
+	if (Cast<AFarmHouseActor>(GroundActor) ||
+		Cast<ABarnShopActor>(GroundActor) ||
+		Cast<AFarmBedActor>(GroundActor) ||
+		Cast<AFarmGraveActor>(GroundActor))
+	{
+		OutRejectReason = TEXT("Cannot place a plot on a building or grave.");
+		return false;
+	}
+
+	// Ground must be outdoor farm terrain.
+	FString MeshName;
+	if (UStaticMeshComponent* SMC = Cast<UStaticMeshComponent>(GroundComp))
+	{
+		if (UStaticMesh* Mesh = SMC->GetStaticMesh())
+		{
+			MeshName = Mesh->GetName();
+		}
+	}
+	const FString CompName = GroundComp ? GroundComp->GetName() : FString();
+	const FString ActorName = GroundActor ? GroundActor->GetName() : FString();
+	const FString ActorClassName = GroundActor ? GroundActor->GetClass()->GetName() : FString();
+
+	const bool bOutdoorTerrain =
+		CompName.Contains(TEXT("FarmTerrain"), ESearchCase::IgnoreCase) ||
+		CompName.Contains(TEXT("Terrain"), ESearchCase::IgnoreCase) ||
+		CompName.Contains(TEXT("Landscape"), ESearchCase::IgnoreCase) ||
+		MeshName.Contains(TEXT("FarmTerrain"), ESearchCase::IgnoreCase) ||
+		MeshName.Contains(TEXT("Terrain"), ESearchCase::IgnoreCase) ||
+		MeshName.Contains(TEXT("Landscape"), ESearchCase::IgnoreCase) ||
+		ActorName.Contains(TEXT("FarmTerrain"), ESearchCase::IgnoreCase) ||
+		ActorName.Contains(TEXT("Terrain"), ESearchCase::IgnoreCase) ||
+		ActorName.Contains(TEXT("Landscape"), ESearchCase::IgnoreCase) ||
+		ActorClassName.Contains(TEXT("Landscape"), ESearchCase::IgnoreCase);
+
+	if (!bOutdoorTerrain)
+	{
+		OutRejectReason = TEXT("Plot must be placed on outdoor farm soil.");
+		return false;
+	}
+
+	// 3. Ground slope must be reasonably flat.
+	if (GroundHit.ImpactNormal.Z < 0.85f)
+	{
+		OutRejectReason = TEXT("Ground is too steep for a farm plot.");
+		return false;
+	}
+
+	// 4. Footprint checks.
+	FVector FarmWorldOffset = FVector(500000.0f, 0.0f, -20000.0f);
+	if (UGameInstance* GI = World->GetGameInstance())
+	{
+		if (UDimensionShiftSubsystem* Sub = GI->GetSubsystem<UDimensionShiftSubsystem>())
+		{
+			FarmWorldOffset = Sub->FarmWorldOffset;
+		}
+	}
+
+	// Farmhouse footprint.
+	for (TActorIterator<AFarmHouseActor> It(World); It; ++It)
+	{
+		if (FVector::Dist2D(Location, It->GetActorLocation()) <= 520.0f)
+		{
+			OutRejectReason = TEXT("Too close to the farmhouse.");
+			return false;
+		}
+	}
+
+	// Barn footprint (relative to FarmWorldOffset).
+	{
+		const FVector Rel = Location - FarmWorldOffset;
+		if (Rel.X >= -1250.0f && Rel.X <= -150.0f &&
+			Rel.Y >= -3950.0f && Rel.Y <= -2700.0f)
+		{
+			OutRejectReason = TEXT("Cannot place a plot inside the barn.");
+			return false;
+		}
+	}
+
+	// Grave pit.
+	for (TActorIterator<AFarmGraveActor> It(World); It; ++It)
+	{
+		if (FVector::Dist2D(Location, It->GetActorLocation()) <= 260.0f)
+		{
+			OutRejectReason = TEXT("Too close to the grave pit.");
+			return false;
+		}
+	}
+
+	// 5. Water volume / underwater.
+	for (TActorIterator<APhysicsVolume> It(World); It; ++It)
+	{
+		if (It->bWaterVolume && It->EncompassesPoint(Location, 0.0f, nullptr))
+		{
+			OutRejectReason = TEXT("Cannot place a plot in water.");
+			return false;
+		}
+	}
+
+	// 6. Overlap existing plots.
+	for (TActorIterator<AFarmPlotBase> It(World); It; ++It)
+	{
+		if (*It == PlotPreviewActor)
+		{
+			continue;
+		}
+		if (FVector::Dist2D(Location, It->GetActorLocation()) < 190.0f)
+		{
+			OutRejectReason = TEXT("Too close to an existing farm plot.");
+			return false;
+		}
+	}
+
+	// 7. Overhead clearance: short upward trace must not hit a roof/ceiling.
+	FHitResult OverheadHit;
+	FCollisionQueryParams OverheadParams(SCENE_QUERY_STAT(PlotOverheadClearance), false);
+	OverheadParams.AddIgnoredActor(GroundActor);
+	if (AActor* OwnerActor = GetOwner())
+	{
+		OverheadParams.AddIgnoredActor(OwnerActor);
+	}
+	if (PlotPreviewActor)
+	{
+		OverheadParams.AddIgnoredActor(PlotPreviewActor);
+	}
+	const bool bOverheadHit = World->LineTraceSingleByChannel(
+		OverheadHit,
+		Location + FVector(0.0f, 0.0f, 15.0f),
+		Location + FVector(0.0f, 0.0f, 260.0f),
+		ECC_Visibility,
+		OverheadParams);
+	if (bOverheadHit && OverheadHit.GetActor())
+	{
+		OutRejectReason = TEXT("Overhead clearance blocked (roof/ceiling).");
+		return false;
+	}
+
 	return true;
 }
 

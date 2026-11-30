@@ -17,9 +17,13 @@
 #include "Components/CanvasPanelSlot.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
+#include "Components/SpotLightComponent.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "UObject/Class.h"
+#include "UObject/Field.h"
+#include "UObject/UnrealType.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 
@@ -265,6 +269,34 @@ void UGoldHUDWidget::NativeOnInitialized()
 	CrosshairPromptText->SetShadowOffset(FVector2D(1.0f, 1.0f));
 	CrosshairPromptText->SetShadowColorAndOpacity(FLinearColor(0.0f, 0.0f, 0.0f, 0.85f));
 	CrosshairPromptBorder->SetContent(CrosshairPromptText);
+
+	// =========================================================================
+	// 5. BOTTOM-LEFT: PERMANENT [F] FLASHLIGHT HINT (Zombie world only)
+	// =========================================================================
+	FlashlightHintBorder = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("FlashlightHintBorder"));
+	FlashlightHintBorder->SetBrushColor(FLinearColor(0.10f, 0.06f, 0.03f, 0.84f));
+	FlashlightHintBorder->SetPadding(FMargin(14.0f, 7.0f));
+	FlashlightHintBorder->SetVisibility(ESlateVisibility::Collapsed);
+	if (UCanvasPanelSlot* HintSlot = RootCanvas->AddChildToCanvas(FlashlightHintBorder))
+	{
+		HintSlot->SetAnchors(FAnchors(0.0f, 1.0f));
+		HintSlot->SetAlignment(FVector2D(0.0f, 1.0f));
+		HintSlot->SetPosition(FVector2D(26.0f, -24.0f));
+		HintSlot->SetAutoSize(true);
+	}
+
+	FlashlightHintText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("FlashlightHintText"));
+	{
+		FSlateFontInfo F = FlashlightHintText->GetFont();
+		F.Size = 14;
+		F.TypefaceFontName = FName(TEXT("Bold"));
+		FlashlightHintText->SetFont(F);
+	}
+	FlashlightHintText->SetText(FText::FromString(TEXT("[F] Flashlight: OFF")));
+	FlashlightHintText->SetColorAndOpacity(FSlateColor(FLinearColor(1.00f, 0.72f, 0.28f, 1.00f)));
+	FlashlightHintText->SetShadowOffset(FVector2D(1.0f, 1.0f));
+	FlashlightHintText->SetShadowColorAndOpacity(FLinearColor(0.0f, 0.0f, 0.0f, 0.85f));
+	FlashlightHintBorder->SetContent(FlashlightHintText);
 }
 
 void UGoldHUDWidget::ShowCenterNotification(const FString& Message, float DurationSeconds, FLinearColor TextColor)
@@ -305,6 +337,7 @@ void UGoldHUDWidget::NativeConstruct()
 
 	RefreshClockDisplay();
 	RefreshTaskList();
+	RefreshFlashlightHint();
 }
 
 void UGoldHUDWidget::NativeDestruct()
@@ -362,6 +395,8 @@ void UGoldHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	{
 		PromptRefreshAccum = 0.0f;
 		RefreshCrosshairPrompt();
+		// 0.08s cadence so pressing [F] flips the flashlight hint almost instantly.
+		RefreshFlashlightHint();
 	}
 
 	// Subtle uneasy micro-tremor on the corrupted body/burn task line
@@ -761,4 +796,86 @@ void UGoldHUDWidget::HandleGoldChanged(int32 NewGold, int32 Delta)
 		GoldDeltaText->SetRenderOpacity(1.0f);
 		DeltaDisplayRemaining = 1.4f;
 	}
+}
+
+namespace
+{
+	/**
+	 * Read-only lookup of the player's tactical flashlight.
+	 *
+	 * AShooterCharacter::TacticalFlashlight is a PRIVATE member (UHT's GENERATED_BODY() leaves the
+	 * class in a private section, and there is no getter), and ShooterCharacter.h/.cpp must not be
+	 * edited, so the light is located without touching that class: first by its fixed native
+	 * component name, then through reflection on the UPROPERTY as a fallback. Never mutates anything.
+	 *
+	 * @return The flashlight component, or nullptr when it cannot be resolved.
+	 */
+	USpotLightComponent* FindTacticalFlashlight(const AShooterCharacter* Shooter)
+	{
+		if (!IsValid(Shooter))
+		{
+			return nullptr;
+		}
+
+		// Fast path: the flashlight is a native subobject named "TacticalFlashlight" on the pawn.
+		TArray<USpotLightComponent*> SpotLights;
+		Shooter->GetComponents<USpotLightComponent>(SpotLights);
+		for (USpotLightComponent* Light : SpotLights)
+		{
+			if (IsValid(Light) && Light->GetName() == TEXT("TacticalFlashlight"))
+			{
+				return Light;
+			}
+		}
+
+		// Fallback: read the private-but-reflected TacticalFlashlight UPROPERTY directly.
+		if (FProperty* LightProperty = AShooterCharacter::StaticClass()->FindPropertyByName(FName(TEXT("TacticalFlashlight"))))
+		{
+			if (FObjectPropertyBase* ObjectProperty = CastField<FObjectPropertyBase>(LightProperty))
+			{
+				return Cast<USpotLightComponent>(ObjectProperty->GetObjectPropertyValue_InContainer(Shooter));
+			}
+		}
+
+		return nullptr;
+	}
+}
+
+void UGoldHUDWidget::RefreshFlashlightHint()
+{
+	if (!FlashlightHintBorder || !FlashlightHintText)
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	UDimensionShiftSubsystem* Sub = (World && World->GetGameInstance())
+		? World->GetGameInstance()->GetSubsystem<UDimensionShiftSubsystem>()
+		: nullptr;
+
+	// The hint exists only for the dark Zombie world: collapse it in Farm and on the Start Menu.
+	if (!Sub || Sub->bIsStartMenuActive || Sub->GetCurrentDimension() != EGameDimension::Combat)
+	{
+		FlashlightHintBorder->SetVisibility(ESlateVisibility::Collapsed);
+		return;
+	}
+
+	// Live state: AShooterCharacter keeps the spotlight's visibility in sync with bIsFlashlightOn.
+	const USpotLightComponent* TacticalLight = FindTacticalFlashlight(Cast<AShooterCharacter>(GetOwningPlayerPawn()));
+	const bool bFlashlightOn = (TacticalLight != nullptr) && TacticalLight->IsVisible();
+
+	FlashlightHintText->SetText(FText::FromString(bFlashlightOn
+		? TEXT("[F] Flashlight: ON")
+		: TEXT("[F] Flashlight: OFF")));
+
+	// Warm amber while OFF so the hint catches the eye in the dark; soft cool white while ON.
+	FlashlightHintText->SetColorAndOpacity(FSlateColor(bFlashlightOn
+		? FLinearColor(0.88f, 0.94f, 1.00f, 1.00f)
+		: FLinearColor(1.00f, 0.72f, 0.28f, 1.00f)));
+
+	FlashlightHintBorder->SetBrushColor(bFlashlightOn
+		? FLinearColor(0.05f, 0.07f, 0.10f, 0.82f)
+		: FLinearColor(0.10f, 0.06f, 0.03f, 0.84f));
+
+	FlashlightHintBorder->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 }

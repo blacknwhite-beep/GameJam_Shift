@@ -8,6 +8,7 @@
 #include "DimensionShiftCameraShake.h"
 #include "FarmingComponent.h"
 #include "Farming/BarnShopActor.h"
+#include "Farming/BarnShopWidget.h"
 #include "Traps/DeployablePlacementComponent.h"
 #include "Farming/FarmBedActor.h"
 #include "Farming/FarmPlotBase.h"
@@ -657,6 +658,31 @@ void AShooterCharacter::Tick(float DeltaTime)
 	// Advance the 3-second black curtain closing-eyes bed shift transition if active
 	UpdateBedEyeCloseCurtain(this, DeltaTime);
 
+	// Safety net: if player ever falls below the terrain edge, rescue them onto safe ground
+	if (!IsDead() && IsPlayerControlled())
+	{
+		if (UGameInstance* GI = GetGameInstance())
+		{
+			if (UDimensionShiftSubsystem* Sub = GI->GetSubsystem<UDimensionShiftSubsystem>())
+			{
+				const FVector Loc = GetActorLocation();
+				const bool bFellInFarm = (Loc.Z < -10000.0f && Loc.Z < Sub->FarmWorldOffset.Z - 450.0f);
+				const bool bFellInCombat = (Loc.Z >= -10000.0f && Loc.Z < -450.0f);
+				if (bFellInFarm || bFellInCombat)
+				{
+					const FVector SafeSpot = bFellInFarm
+						? (Sub->FarmWorldOffset + FVector(-700.0f, -2100.0f, 120.0f))
+						: FVector(-700.0f, -2100.0f, 120.0f);
+					if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+					{
+						MoveComp->Velocity = FVector::ZeroVector;
+					}
+					SetActorLocation(SafeSpot, false, nullptr, ETeleportType::TeleportPhysics);
+				}
+			}
+		}
+	}
+
 	if (ShiftGlitchRemaining > 0.0f)
 	{
 		ShiftGlitchRemaining = FMath::Max(0.0f, ShiftGlitchRemaining - DeltaTime);
@@ -821,10 +847,20 @@ float AShooterCharacter::TakeDamage(float Damage, struct FDamageEvent const& Dam
 
 void AShooterCharacter::DoAim(float Yaw, float Pitch)
 {
-	// the view stays locked while lying in bed or kneeling in the full planting animation
+	// Block all camera aiming while Start Menu / Pause Menu is active, sleeping in bed, or kneeling to plant
 	if (bIsSleepingInBed || GetFarmerActionState(this).bIsPlanting)
 	{
 		return;
+	}
+	if (UGameInstance* GI = GetGameInstance())
+	{
+		if (UDimensionShiftSubsystem* Sub = GI->GetSubsystem<UDimensionShiftSubsystem>())
+		{
+			if (Sub->bIsStartMenuActive)
+			{
+				return;
+			}
+		}
 	}
 
 	// only route inputs if the character is not dead
@@ -844,10 +880,20 @@ void AShooterCharacter::DoAim(float Yaw, float Pitch)
 
 void AShooterCharacter::DoMove(float Right, float Forward)
 {
-	// no walking while lying in bed or kneeling to plant a crop
+	// Block all movement while Start Menu / Pause Menu is active, sleeping in bed, or kneeling to plant
 	if (bIsSleepingInBed || GetFarmerActionState(this).bIsPlanting)
 	{
 		return;
+	}
+	if (UGameInstance* GI = GetGameInstance())
+	{
+		if (UDimensionShiftSubsystem* Sub = GI->GetSubsystem<UDimensionShiftSubsystem>())
+		{
+			if (Sub->bIsStartMenuActive)
+			{
+				return;
+			}
+		}
 	}
 
 	// only route inputs if the character is not dead
@@ -859,10 +905,20 @@ void AShooterCharacter::DoMove(float Right, float Forward)
 
 void AShooterCharacter::DoJumpStart()
 {
-	// no jumping while lying in bed or kneeling to plant a crop
+	// Block jumping while Start Menu / Pause Menu is active, sleeping in bed, or kneeling to plant
 	if (bIsSleepingInBed || GetFarmerActionState(this).bIsPlanting)
 	{
 		return;
+	}
+	if (UGameInstance* GI = GetGameInstance())
+	{
+		if (UDimensionShiftSubsystem* Sub = GI->GetSubsystem<UDimensionShiftSubsystem>())
+		{
+			if (Sub->bIsStartMenuActive)
+			{
+				return;
+			}
+		}
 	}
 
 	// only route inputs if the character is not dead
@@ -1250,6 +1306,23 @@ void AShooterCharacter::DoReload()
 
 void AShooterCharacter::DoToggleInventory()
 {
+	if (UGameInstance* GI = GetGameInstance())
+	{
+		if (UDimensionShiftSubsystem* Sub = GI->GetSubsystem<UDimensionShiftSubsystem>())
+		{
+			if (Sub->bIsStartMenuActive)
+			{
+				return;
+			}
+		}
+	}
+
+	// Never open the Backpack while the Barn Shop menu is open (prevents cursor disappearance / UI conflict)
+	if (UBarnShopWidget::IsAnyShopOpen())
+	{
+		return;
+	}
+
 	if (TarkovInventory && !IsDead())
 	{
 		TarkovInventory->ToggleInventory();
@@ -1269,6 +1342,17 @@ void AShooterCharacter::ToggleFlashlight()
 	if (IsDead() || !TacticalFlashlight)
 	{
 		return;
+	}
+
+	if (UGameInstance* GI = GetGameInstance())
+	{
+		if (UDimensionShiftSubsystem* Sub = GI->GetSubsystem<UDimensionShiftSubsystem>())
+		{
+			if (Sub->bIsStartMenuActive)
+			{
+				return;
+			}
+		}
 	}
 
 	// Only allow flashlight activation in the Combat / Zombie dimension
@@ -2419,9 +2503,20 @@ void AShooterCharacter::SelectWeaponSlot7()
 
 void AShooterCharacter::OnTabPressed()
 {
-	if (IsDead())
+	if (IsDead() || UBarnShopWidget::IsAnyShopOpen())
 	{
 		return;
+	}
+
+	if (UGameInstance* GI = GetGameInstance())
+	{
+		if (UDimensionShiftSubsystem* Sub = GI->GetSubsystem<UDimensionShiftSubsystem>())
+		{
+			if (Sub->bIsStartMenuActive)
+			{
+				return;
+			}
+		}
 	}
 
 	// In Farming dimension, Tab toggles the Tarkov Backpack inventory as before

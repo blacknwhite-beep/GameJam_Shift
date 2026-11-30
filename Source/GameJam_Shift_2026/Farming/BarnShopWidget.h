@@ -22,10 +22,21 @@ class GAMEJAM_SHIFT_2026_API UBarnShopWidget : public UUserWidget
 {
 	GENERATED_BODY()
 
+public:
+	/** True while at least one Barn Shop widget is open; used to guard gameplay inventory toggles. */
+	UFUNCTION(BlueprintPure, Category = "Barn Shop")
+	static bool IsAnyShopOpen();
+
 protected:
 	virtual void NativeOnInitialized() override;
 	virtual void NativeConstruct() override;
+	virtual void NativeDestruct() override;
 	virtual FReply NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
+	virtual FReply NativeOnKeyUp(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
+
+	void RegisterOpenShop();
+	void UnregisterOpenShop();
+	void RestoreGameInputIfNeeded();
 
 	// Tab switching
 	UFUNCTION() void OnTabSeedsClicked();
@@ -88,4 +99,7 @@ protected:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTextBlock>> GunBuyButtonLabels;
+
+	/** Prevents duplicate open-count registration across repeated viewport add/remove cycles. */
+	bool bRegisteredAsOpen = false;
 };

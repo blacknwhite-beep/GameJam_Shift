@@ -100,6 +100,12 @@ protected:
 	/** Closes inventory, weapon wheel, and Barn Shop overlays before pausing/traveling. */
 	void CloseTransientOverlays();
 
+	/** Creates and shows the main-menu overlay, with a bounded retry on first launch. */
+	void ShowStartMenu();
+
+	/** Bounded retries for widget creation on a cold packaged launch. */
+	int32 StartMenuCreationAttempts = 0;
+
 public:
 
 	/** Returns the combat bullet counter UI widget */

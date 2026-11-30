@@ -29,6 +29,19 @@ AFarmGraveActor::AFarmGraveActor()
 	GraveInteractBounds->SetCollisionResponseToAllChannels(ECR_Ignore);
 	GraveInteractBounds->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
 	GraveInteractBounds->SetCanEverAffectNavigation(false);
+
+	// Safety grate at Z=-32 cm: blocks pawns only, so the player can step over the rim and
+	// walk back out instead of falling into the 205 cm pit. Visibility traces and dumped
+	// bodies (which use non-pawn collision) remain completely unaffected.
+	PawnSafetyFloor = CreateDefaultSubobject<UBoxComponent>(TEXT("PawnSafetyFloor"));
+	PawnSafetyFloor->SetupAttachment(RootScene);
+	PawnSafetyFloor->SetBoxExtent(FVector(130.0f, 75.0f, 10.0f));
+	PawnSafetyFloor->SetRelativeLocation(FVector(0.0f, 0.0f, -32.0f));
+	PawnSafetyFloor->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	PawnSafetyFloor->SetCollisionObjectType(ECC_WorldStatic);
+	PawnSafetyFloor->SetCollisionResponseToAllChannels(ECR_Ignore);
+	PawnSafetyFloor->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
+	PawnSafetyFloor->SetCanEverAffectNavigation(false);
 }
 
 void AFarmGraveActor::BeginPlay()

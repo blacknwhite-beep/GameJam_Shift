@@ -25,6 +25,9 @@
 
 namespace
 {
+	/** Game-thread-only count of live Barn Shop overlays, including widgets not yet destroyed. */
+	int32 GOpenBarnShopCount = 0;
+
 	void AddShopRow(
 		UWidgetTree* Tree,
 		UVerticalBox* ParentBox,
@@ -89,6 +92,58 @@ namespace
 		BtnFont.Size = 10;
 		OutBtnLabel->SetFont(BtnFont);
 		OutButton->SetContent(OutBtnLabel);
+	}
+}
+
+bool UBarnShopWidget::IsAnyShopOpen()
+{
+	return GOpenBarnShopCount > 0;
+}
+
+void UBarnShopWidget::RegisterOpenShop()
+{
+	if (!bRegisteredAsOpen)
+	{
+		++GOpenBarnShopCount;
+		bRegisteredAsOpen = true;
+	}
+}
+
+void UBarnShopWidget::UnregisterOpenShop()
+{
+	if (bRegisteredAsOpen)
+	{
+		GOpenBarnShopCount = FMath::Max(GOpenBarnShopCount - 1, 0);
+		bRegisteredAsOpen = false;
+	}
+}
+
+void UBarnShopWidget::RestoreGameInputIfNeeded()
+{
+	// Another shop overlay may still own the cursor and UI focus.
+	if (IsAnyShopOpen() || !GetWorld())
+	{
+		return;
+	}
+
+	UGameInstance* GameInstance = GetWorld()->GetGameInstance();
+	UDimensionShiftSubsystem* Sub = GameInstance
+		? GameInstance->GetSubsystem<UDimensionShiftSubsystem>()
+		: nullptr;
+
+	// The Start Menu owns its own cursor/focus lifecycle.
+	if (!Sub || Sub->bIsStartMenuActive)
+	{
+		return;
+	}
+
+	if (APlayerController* PC = GetOwningPlayer())
+	{
+		if (PC->IsLocalController())
+		{
+			PC->SetInputMode(FInputModeGameOnly());
+			PC->SetShowMouseCursor(false);
+		}
 	}
 }
 
@@ -345,8 +400,29 @@ void UBarnShopWidget::NativeOnInitialized()
 void UBarnShopWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	RegisterOpenShop();
 	RefreshGoldText();
 	RefreshGunsTabUI();
+
+	// Keep keyboard and mouse focus on the shop so inventory hotkeys cannot reach gameplay.
+	if (APlayerController* PC = GetOwningPlayer())
+	{
+		if (PC->IsLocalController())
+		{
+			PC->SetShowMouseCursor(true);
+			FInputModeUIOnly Mode;
+			Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+			Mode.SetWidgetToFocus(TakeWidget());
+			PC->SetInputMode(Mode);
+		}
+	}
+}
+
+void UBarnShopWidget::NativeDestruct()
+{
+	UnregisterOpenShop();
+	RestoreGameInputIfNeeded();
+	Super::NativeDestruct();
 }
 
 void UBarnShopWidget::OnTabSeedsClicked()
@@ -456,7 +532,25 @@ FReply UBarnShopWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyE
 		OnCloseClicked();
 		return FReply::Handled();
 	}
+
+	// Backpack and radial-wheel hotkeys must never reach the player while the shop owns focus.
+	if (Key == EKeys::I || Key == EKeys::Tab)
+	{
+		return FReply::Handled();
+	}
+
 	return Super::NativeOnKeyDown(InGeometry, InKeyEvent);
+}
+
+FReply UBarnShopWidget::NativeOnKeyUp(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
+{
+	const FKey Key = InKeyEvent.GetKey();
+	if (Key == EKeys::I || Key == EKeys::Tab)
+	{
+		return FReply::Handled();
+	}
+
+	return Super::NativeOnKeyUp(InGeometry, InKeyEvent);
 }
 
 void UBarnShopWidget::RefreshGoldText()
@@ -704,10 +798,8 @@ void UBarnShopWidget::OnBuyLandmine()
 
 void UBarnShopWidget::OnCloseClicked()
 {
-	if (APlayerController* PC = GetOwningPlayer())
-	{
-		PC->SetShowMouseCursor(false);
-		PC->SetInputMode(FInputModeGameOnly());
-	}
+	// Unregister before removal so NativeDestruct cannot decrement the shared count twice.
+	UnregisterOpenShop();
 	RemoveFromParent();
+	RestoreGameInputIfNeeded();
 }
